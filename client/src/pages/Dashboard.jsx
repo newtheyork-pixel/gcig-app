@@ -55,7 +55,7 @@ function fmtPct(n, digits = 2) {
 }
 
 export default function Dashboard() {
-  const { user, isPmOrAbove } = useAuth();
+  const { user } = useAuth();
   const [dashboard, setDashboard] = useState(null);
   const [quotes, setQuotes] = useState(null);
   const [history, setHistory] = useState([]);
@@ -68,9 +68,6 @@ export default function Dashboard() {
   // FRED macro snapshot. Cheap (1h server cache). Hidden when
   // FRED_API_KEY isn't configured — endpoint returns configured: false.
   const [macro, setMacro] = useState(null);
-  // Estimated cash-sleeve interest, added on top of the sheet total for
-  // the headline figure (matches Portfolio.jsx, per the treasurer).
-  const [cashYield, setCashYield] = useState(null);
 
   useEffect(() => {
     api.get('/dashboard').then((r) => setDashboard(r.data)).catch(() => setDashboard({}));
@@ -78,15 +75,6 @@ export default function Dashboard() {
     api.get('/holdings/history').then((r) => setHistory(r.data || [])).catch(() => setHistory([]));
     api.get('/holdings/earnings').then((r) => setEarnings(r.data)).catch(() => setEarnings(null));
     api.get('/dashboard/macro').then((r) => setMacro(r.data)).catch(() => setMacro(null));
-    // Treasury overlay on the headline. Same officer gate as the
-    // portfolio ledger; analysts and the communications / public-relations
-    // offices see the marked total, which already includes cash.
-    if (isPmOrAbove) {
-      api
-        .get('/holdings/cash-yield')
-        .then((r) => setCashYield(r.data))
-        .catch(() => setCashYield(null));
-    }
     // DIR runs in parallel with the dashboard request. On cache miss
     // it can take 10-30s; on cache hit it's instant. The page
     // renders without waiting either way.
@@ -96,7 +84,7 @@ export default function Dashboard() {
       .then((r) => setDirData(r.data))
       .catch(() => setDirData(null))
       .finally(() => setDirLoading(false));
-  }, [isPmOrAbove]);
+  }, []);
 
   // Soonest upcoming earnings within the next 30 days — surfaces as a
   // spotlight card when relevant so pitchers don't walk into a pitch
@@ -136,7 +124,6 @@ export default function Dashboard() {
         totals={quotes?.totals}
         holdings={quotes?.holdings}
         history={normalizedHistory}
-        cashInterestEarned={Number(cashYield?.estimatedInterestEarned) || 0}
       />
 
       {macro?.configured && macro.indicators?.length > 0 && (
@@ -271,16 +258,15 @@ function Masthead({ user }) {
 
 // ─── Portfolio hero ─────────────────────────────────────────────────────
 
-function PortfolioHero({ totals, holdings, history, cashInterestEarned = 0 }) {
+function PortfolioHero({ totals, holdings, history }) {
   const totalValue = totals?.totalValue;
   const cashValue = totals?.cashValue;
   const nonCashHoldings = (holdings || []).filter((h) => !h.isCash);
 
-  // Headline fund value adds the estimated cash-sleeve interest on top
-  // of the sheet total, per the treasurer's instruction (same as
-  // Portfolio.jsx). Kept consistent everywhere the figure is shown.
-  const displayedValue =
-    totalValue != null ? totalValue + cashInterestEarned : null;
+  // The headline is the marked book, the same figure every member
+  // sees and the same one Portfolio.jsx shows. Interest the cash has
+  // earned is already inside the cash balance, so nothing is added.
+  const displayedValue = totalValue != null ? totalValue : null;
 
   // Return metrics. Lifetime goes against total invested capital (100k
   // start + infusions). Daily / weekly / YTD use raw sheet snapshots.
@@ -292,11 +278,8 @@ function PortfolioHero({ totals, holdings, history, cashInterestEarned = 0 }) {
       : null;
 
   const { weekPct, ytdPct } = useMemo(() => {
-    // Period returns use the marked book, not the headline. The headline
-    // adds the whole cash-interest estimate, and the snapshots never
-    // carried it — the server took that overlay off because it
-    // double-counted. Diffing the estimate against last week's raw
-    // snapshot books every dollar of interest as if it arrived this week.
+    // Period returns and the headline both read the marked book, so a
+    // week's change is a week's change and not an estimate landing.
     if (!history || history.length < 2 || totalValue == null)
       return { weekPct: null, ytdPct: null };
     const now = new Date();

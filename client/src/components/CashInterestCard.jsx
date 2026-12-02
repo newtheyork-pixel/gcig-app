@@ -2,15 +2,13 @@ import { useState } from 'react';
 import { format } from 'date-fns';
 import api from '../api/client.js';
 
-// Standalone tile for the club's two cash sleeves. Shows the REAL
-// current balances — BDA was drawn down to $0 buying stocks, FGTXX is
-// whatever cash is left (the same dollars the brokerage sheet's CASH
-// line reports) — plus a rough, clearly-labelled estimate of the
-// interest the sleeves threw off while they were funded.
+// Standalone tile for the club's two cash sleeves, with a rough,
+// clearly-labelled estimate of the interest they have thrown off.
 //
-// Per the treasurer's instruction this estimated interest IS added on
-// top of the sheet total for the headline value/return (Portfolio +
-// Dashboard), so the club gets explicit credit for the cash yield.
+// The estimate is context and nothing more. It is NOT added to the
+// fund's value or its return: the custodian pays interest into the
+// cash balance, so the book's cash line already holds it. It used to
+// be added on top of the headline, which counted it twice.
 // Lives under the Holdings table on the Portfolio page.
 function fmtMoney(n, opts = {}) {
   if (n == null || !Number.isFinite(n)) return '—';
@@ -80,9 +78,9 @@ export default function CashInterestCard({
             Interest earned, estimated
           </div>
           <div className="mt-1 text-[11px] text-navy-300">
-            $40k seeded FGTXX, $60k seeded BDA in Oct 2025. BDA was drawn
-            down to zero buying stocks, then FGTXX. This estimate is
-            added on top of the sheet total for the headline figures.
+            $40k seeded FGTXX, $60k seeded BDA in Oct 2025. A rough
+            estimate of what the cash has earned since. It is already
+            inside the cash balance, so it is not added to the total.
           </div>
         </div>
         <div className="text-right">
@@ -90,7 +88,7 @@ export default function CashInterestCard({
             ≈{fmtMoney(estimatedInterestEarned, { cents: true })}
           </div>
           <div className="mt-1 text-[10px] uppercase tracking-wider text-navy-300">
-estimate · added to total
+estimate · already in cash
           </div>
         </div>
       </div>

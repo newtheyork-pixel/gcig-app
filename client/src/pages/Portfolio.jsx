@@ -220,22 +220,18 @@ export default function Portfolio() {
   const totals = data?.totals || {};
   const holdings = data?.holdings || [];
 
-  // Estimated interest the BDA + FGTXX sleeves threw off while funded.
-  // Per the treasurer's instruction this is added on top of the sheet
-  // total for the headline figures, so the club gets explicit credit
-  // for the cash yield. (Note: economically the sheet already carries
-  // most of this — reinvested FGTXX dividends and interest that was
-  // spent on the stocks the sheet prices — so this deliberately leans
-  // optimistic. It's a single, consistent add applied everywhere the
-  // headline value/return is shown.)
-  const estimatedCashInterest = Number(cashYield?.estimatedInterestEarned) || 0;
-
-  // The displayed fund value: live sheet total + the cash-interest
-  // estimate. Used for the hero and the risk-page return figures.
-  const displayedTotal =
-    totals.totalValue != null
-      ? totals.totalValue + estimatedCashInterest
-      : null;
+  // The displayed fund value is the marked book and nothing else.
+  //
+  // It used to carry an estimate of the interest the cash sleeves had
+  // earned, added on top. The custodian pays interest into the cash
+  // balance, so its total already holds every dollar of it, and the
+  // book's cash line exists to mirror that balance. Adding an estimate
+  // counts the same money twice, and it put the headline a couple of
+  // points above what the account is worth. If the cash line ever
+  // trails the custodian, the cure is a ledger entry for the interest
+  // actually paid, never an estimate on the total. The estimate keeps
+  // its own card, where it describes the cash and is not part of it.
+  const displayedTotal = totals.totalValue != null ? totals.totalValue : null;
 
   // Total Gain/Loss against the actual capital invested (starting $100k
   // + every infusion) so per-position cost-basis rounding in the sheet
@@ -386,9 +382,9 @@ export default function Portfolio() {
   //
   // We used to add avgCashRatio × equityReturn on top of the book %.
   // That only reconstructs the sleeve when cash returned nothing. The
-  // pile now yields, and Total Gain/Loss already credits estimated
-  // interest, so the mix printed above equity-only (15.92 vs 14.59)
-  // on a tile whose job was to remove cash drag.
+  // pile yields, and that yield is already inside the cash balance,
+  // so the mix printed above equity-only (15.92 vs 14.59) on a tile
+  // whose job was to remove cash drag.
   const adjustedReturn = useMemo(
     () =>
       fullyInvestedReturn({
@@ -536,10 +532,7 @@ export default function Portfolio() {
     const end = chartData[chartData.length - 1];
 
     // ALL range: measured against capital invested, like the Total
-    // Gain/Loss card. It lands slightly below that card because the line
-    // is drawn on marked value alone and the card adds the simulated
-    // cash interest on top. That difference is deliberate and is named
-    // in the footnote under this figure rather than reconciled away.
+    // Gain/Loss card. Both read the marked book, so the two agree.
     if (range === 'ALL') {
       const diff = end.value - TOTAL_INVESTED;
       const pct = TOTAL_INVESTED > 0 ? (diff / TOTAL_INVESTED) * 100 : 0;
@@ -769,11 +762,6 @@ export default function Portfolio() {
                   {range === 'ALL' ? (
                     <div className="mt-0.5 text-[11px] text-navy-400">
                       vs. {fmtMoney(TOTAL_INVESTED)} invested
-                      {estimatedCashInterest > 0
-                        ? `, marked value only (Total Gain/Loss adds ${fmtMoney(
-                            estimatedCashInterest
-                          )} estimated cash interest)`
-                        : ''}
                     </div>
                   ) : rangeChange.cashFlowInRange > 0 ? (
                     <div className="mt-0.5 text-[11px] text-navy-400">
@@ -1304,8 +1292,9 @@ export default function Portfolio() {
                 Holdings and cash live in the database — buy and sell on the
                 Trade Approval page and they post to the book when an exec marks
                 the trade filled. Prices are live from Google. Tap any holding
-                to see company details. The CASH line is the FGTXX money-market
-                balance.
+                to see company details. The CASH line is all of the club's
+                cash: the bank deposit and the FGTXX money-market fund
+                together, with the interest they have paid.
               </>
             ) : (
               <>
@@ -1314,16 +1303,6 @@ export default function Portfolio() {
                 holding to see company details. The sheet's CASH line is the
                 leftover FGTXX money-market balance; BDA was drawn down to zero
                 buying the positions above.
-              </>
-            )}
-            {estimatedCashInterest > 0 && (
-              <>
-                {' '}An estimated{' '}
-                <span className="font-semibold text-navy">
-                  ≈{fmtMoney(estimatedCashInterest, { cents: true })}
-                </span>{' '}
-                of cash-sleeve interest is added on top of the sheet
-                total for the headline figures (see card below).
               </>
             )}
           </div>
