@@ -58,8 +58,15 @@ async function seedSnapshotCorrections() {
   }
 }
 
-// Known historical lots. Seeded once per ticker; if a matching row is already
-// present (same ticker + shares + pricePerShare + buyDate), we leave it alone.
+// Known historical lots, for a database that has never held the position.
+//
+// This used to look for an exact twin of each lot (same shares, price and
+// date) and create one when it found none. That is only "seeded once" for
+// as long as nobody touches the lot. The book owns its lots now: a sale
+// trims a lot, and this script runs on every deploy, so the next deploy
+// saw no 68-share lot and put the sold shares back. Any Holding row for
+// the ticker, open or closed, means the book has already taken this
+// position over and the seed has nothing to say about it.
 const INITIAL_LOTS = [
   // MLAB — Mesa Laboratories
   {
@@ -77,16 +84,15 @@ const INITIAL_LOTS = [
 ];
 
 async function seedLots() {
+  const tickers = [...new Set(INITIAL_LOTS.map((l) => l.ticker))];
+  const owned = new Set();
+  for (const ticker of tickers) {
+    const holding = await prisma.holding.findUnique({ where: { ticker } });
+    const anyLot = await prisma.holdingLot.findFirst({ where: { ticker } });
+    if (holding || anyLot) owned.add(ticker);
+  }
   for (const lot of INITIAL_LOTS) {
-    const existing = await prisma.holdingLot.findFirst({
-      where: {
-        ticker: lot.ticker,
-        shares: lot.shares,
-        pricePerShare: lot.pricePerShare,
-        buyDate: lot.buyDate,
-      },
-    });
-    if (existing) continue;
+    if (owned.has(lot.ticker)) continue;
     await prisma.holdingLot.create({ data: lot });
     console.log(
       `Seeded lot: ${lot.ticker} ${lot.shares} sh @ $${lot.pricePerShare} on ${lot.buyDate.toISOString().slice(0, 10)}`
