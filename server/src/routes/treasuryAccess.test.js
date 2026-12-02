@@ -36,6 +36,15 @@ test('the dashboard does not request treasury detail at all', () => {
   assert.equal(dash.includes('/holdings/cash-yield'), false);
 });
 
+test('the portfolio page shows one cash line and no interest estimate', () => {
+  // The sleeve rows and the estimate card showed a split of the cash
+  // that nobody had measured. The custodian's balance already holds
+  // the interest, so the page has nothing to add or to break out.
+  const page = src('../../../client/src/pages/Portfolio.jsx');
+  assert.equal(page.includes('/holdings/cash-yield'), false);
+  assert.equal(page.includes('CashInterestCard'), false);
+});
+
 test('no page adds the cash-interest estimate to the fund value', () => {
   // The custodian pays interest into the cash balance. An estimate
   // added on top counts it twice.

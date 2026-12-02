@@ -1178,6 +1178,13 @@ Hit-rate stats count `Approved` toward Voted Yes too.
   site, longer if the server has migrations to run.
 - Migrations run automatically on server boot via the build command
   in Render's settings (`npx prisma migrate deploy`).
+- The same build command runs `prisma/seed.js` on every deploy, so
+  nothing in it may assume the book is as it was first seeded. Its
+  lot list used to look for an exact twin of each lot and create one
+  when none was found; a sale trims a lot, so the next deploy would
+  have put the sold shares back (caught Dec '26, before it ran). It
+  now leaves a ticker alone once the book has any Holding row or lot
+  for it.
 - Render's static-site CDN can serve stale code briefly. After a
   push, hard reload (`⌘ + Shift + R`) on Safari, and if needed,
   Develop → Empty Caches.
@@ -1640,10 +1647,12 @@ path that can fail should carry a counter on both ends of itself.
   The add counted the money twice, about two points of "since
   inception". Thomas asked for it to come off on 2 Dec. If the book's
   cash ever trails the custodian, post the interest actually paid to
-  the cash ledger; never estimate onto the total. The Cash sleeves card
-  still shows the estimate, labelled as already inside cash. Since
-  inception is the marked total over capital put in (`TOTAL_INVESTED`,
-  $125,000). Goldman's "Unrealized Gain/Loss" is smaller because it
+  the cash ledger; never estimate onto the total. The website shows
+  one cash line and no estimate anywhere: the sleeve rows under CASH
+  and the Cash sleeves card came off the same day, because the split
+  they showed was a guess. `/holdings/cash-yield` stays for the Mac.
+  Since inception is the marked total over capital put in
+  (`TOTAL_INVESTED`, $125,000). Goldman's "Unrealized Gain/Loss" is smaller because it
   leaves out sold-stock profit, dividends and interest already banked.
   Two things still open: the Mac PM panel adds the estimate to its
   headline and SINCE BUY until its next release, and `cashInterest.js`

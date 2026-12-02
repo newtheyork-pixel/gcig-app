@@ -17,7 +17,6 @@ import Card from '../components/Card.jsx';
 import Button from '../components/Button.jsx';
 import HoldingDetailModal from '../components/HoldingDetailModal.jsx';
 import RiskPanel from '../components/RiskPanel.jsx';
-import CashInterestCard from '../components/CashInterestCard.jsx';
 import CashLedgerCard from '../components/CashLedgerCard.jsx';
 import AddPositionButton from '../components/AddPositionButton.jsx';
 import TradeButton from '../components/TradeButton.jsx';
@@ -26,7 +25,6 @@ import ImportBookBanner from '../components/ImportBookBanner.jsx';
 import SnapshotReconcileButton from '../components/SnapshotReconcileButton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { adjustedReturn as fullyInvestedReturn } from '../utils/portfolioReturns.js';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 
 // Operational ranks for the client-side PM+ gate. Mirrors server ROLE_RANK;
 // the server is still the source of truth (betas endpoint requires the role).
@@ -131,11 +129,11 @@ function fmtPct(n) {
 }
 
 export default function Portfolio() {
-  const { user, isPmOrAbove, isSuperAdmin } = useAuth();
-  // Ledger, treasury sleeves, and the risk tab are the investment-officer
+  const { user, isSuperAdmin } = useAuth();
+  // The ledger and the risk tab are the investment-officer
   // book: Portfolio Manager and above. Chief of Communication and
   // Director of Public Relations share rank 2, under every analyst, so
-  // both get the simple book. isPmOrAbove is that same set.
+  // both get the simple book.
   const canSeeTreasury = (CLIENT_ROLE_RANK[user?.role] || 0) >= CLIENT_ROLE_RANK.PortfolioManager;
   const canSeeRisk = canSeeTreasury;
   // Two pages on one route. The book is what we own; Risk is the
@@ -149,11 +147,6 @@ export default function Portfolio() {
   const [benchmark, setBenchmark] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // YTD cash-interest simulation (BDA + FGTXX). Fetched alongside the
-  // holdings so we can show the per-sleeve breakdown inline when the
-  // user clicks the CASH row, plus the summary card below the table.
-  const [cashYield, setCashYield] = useState(null);
-  const [cashExpanded, setCashExpanded] = useState(false);
   // Per-ticker returns across timeframes (1W/1M/1Y computed server-side from
   // the price-history cache; 1D/purchase echoed from the sheet). Fetched
   // independently of the main quotes so a slow or failed price-history pass
@@ -192,13 +185,6 @@ export default function Portfolio() {
     }
   }
 
-  function reloadCashYield() {
-    return api
-      .get('/holdings/cash-yield')
-      .then((r) => setCashYield(r.data))
-      .catch(() => setCashYield(null));
-  }
-
   function reloadPeriodReturns() {
     return api
       .get('/holdings/period-returns')
@@ -208,10 +194,9 @@ export default function Portfolio() {
 
   useEffect(() => {
     load();
-    // Sleeve interest and the multi-window return column are the
-    // officer book. The simple book reads the quote payload only.
+    // The multi-window return column is the officer book. The simple
+    // book reads the quote payload only.
     if (canSeeTreasury) {
-      reloadCashYield();
       reloadPeriodReturns();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -312,8 +297,7 @@ export default function Portfolio() {
   // Raw sheet total, deliberately. The snapshots carry no simulated cash
   // interest (the server stopped overlaying it), so adding it to this
   // one point would draw a step of roughly a year's accrual across the
-  // last segment. The interest lives on the cards, where it is labelled
-  // an estimate.
+  // last segment. The interest is already inside the cash balance.
   const livePoint = useMemo(() => {
     const total = data?.totals?.totalValue;
     if (total == null) return null;
@@ -985,23 +969,16 @@ export default function Portfolio() {
                 const marketValue =
                   h.marketValue ??
                   (h.shares != null && h.price != null ? h.shares * h.price : null);
-                const hasCashBreakdown = h.isCash && cashYield;
                 return (
-                  <Fragment key={h.ticker}>
                   <button
+                    key={h.ticker}
                     onClick={() => {
-                      if (h.isCash) {
-                        if (hasCashBreakdown) setCashExpanded((v) => !v);
-                      } else {
-                        setSelectedHolding(h);
-                      }
+                      if (!h.isCash) setSelectedHolding(h);
                     }}
-                    disabled={h.isCash && !hasCashBreakdown}
+                    disabled={h.isCash}
                     className={`w-full rounded-lg border border-navy-100 px-3 py-3 text-left transition ${
                       h.isCash
-                        ? hasCashBreakdown
-                          ? 'bg-gold-100/40 active:bg-gold-100/70'
-                          : 'bg-gold-100/40 cursor-default'
+                        ? 'bg-gold-100/40 cursor-default'
                         : 'bg-white active:bg-navy-50'
                     }`}
                   >
@@ -1057,39 +1034,7 @@ export default function Portfolio() {
                         </span>
                       </div>
                     )}
-                    {hasCashBreakdown && (
-                      <div className="mt-2 text-[10px] uppercase tracking-wider text-navy-400">
-                        {cashExpanded ? 'Hide breakdown' : 'Tap to show breakdown'}
-                      </div>
-                    )}
                   </button>
-                  {hasCashBreakdown && cashExpanded && (
-                    <>
-                      <CashSubCard
-                        ticker="BDA"
-                        name="GS Bank USA Deposit"
-                        balance={cashYield.bdaEndingBalance}
-                        interest={cashYield.bdaTotalInterest}
-                        rate={
-                          cashYield.bdaApy != null
-                            ? `${(cashYield.bdaApy * 100).toFixed(2)}%`
-                            : '—'
-                        }
-                      />
-                      <CashSubCard
-                        ticker="FGTXX"
-                        name="GS FS Government MMF"
-                        balance={cashYield.fgtxxEndingBalance}
-                        interest={cashYield.fgtxxTotalInterest}
-                        rate={
-                          cashYield.fgtxxLatestYield != null
-                            ? `${cashYield.fgtxxLatestYield.toFixed(2)}%`
-                            : '—'
-                        }
-                      />
-                    </>
-                  )}
-                  </Fragment>
                 );
               })}
               <div className="mt-3 flex items-center justify-between rounded-lg border-2 border-navy-100 px-3 py-3 text-sm">
@@ -1142,34 +1087,20 @@ export default function Portfolio() {
                     const marketValue =
                       h.marketValue ??
                       (h.shares != null && h.price != null ? h.shares * h.price : null);
-                    const hasCashBreakdown = h.isCash && cashYield;
                     return (
                       <Fragment key={h.ticker}>
                         <tr
                           onClick={() => {
-                            if (h.isCash) {
-                              if (hasCashBreakdown) setCashExpanded((v) => !v);
-                            } else {
-                              setSelectedHolding(h);
-                            }
+                            if (!h.isCash) setSelectedHolding(h);
                           }}
                           className={`${
                             h.isCash
-                              ? hasCashBreakdown
-                                ? 'bg-gold-100/40 cursor-pointer hover:bg-gold-100/70'
-                                : 'bg-gold-100/40'
+                              ? 'bg-gold-100/40'
                               : 'cursor-pointer hover:bg-navy-50/60'
                           }`}
                         >
                           <td className="py-3 pr-4">
                             <div className="flex items-center gap-1 font-medium text-navy">
-                              {hasCashBreakdown && (
-                                cashExpanded ? (
-                                  <ChevronDown className="h-3.5 w-3.5 text-navy-400" />
-                                ) : (
-                                  <ChevronRight className="h-3.5 w-3.5 text-navy-400" />
-                                )
-                              )}
                               {h.ticker}
                             </div>
                             <div className="text-xs text-navy-400 truncate max-w-[220px]">
@@ -1217,34 +1148,6 @@ export default function Portfolio() {
                             {h.isCash ? '—' : fmtPct(ret.pct)}
                           </td>
                         </tr>
-                        {hasCashBreakdown && cashExpanded && (
-                          <>
-                            <CashSubRow
-                              ticker="BDA"
-                              name="GS Bank USA Deposit"
-                              sector="Cash and Cash Equivalents"
-                              balance={cashYield.bdaEndingBalance}
-                              interest={cashYield.bdaTotalInterest}
-                              rate={
-                                cashYield.bdaApy != null
-                                  ? `${(cashYield.bdaApy * 100).toFixed(2)}%`
-                                  : '—'
-                              }
-                            />
-                            <CashSubRow
-                              ticker="FGTXX"
-                              name="GS FS Government MMF — Institutional"
-                              sector="Cash and Cash Equivalents"
-                              balance={cashYield.fgtxxEndingBalance}
-                              interest={cashYield.fgtxxTotalInterest}
-                              rate={
-                                cashYield.fgtxxLatestYield != null
-                                  ? `${cashYield.fgtxxLatestYield.toFixed(2)}%`
-                                  : '—'
-                              }
-                            />
-                          </>
-                        )}
                       </Fragment>
                     );
                   })}
@@ -1308,14 +1211,6 @@ export default function Portfolio() {
           </div>
         </Card>
 
-        {cashYield && cashYield.daysSimulated > 0 && (
-          <CashInterestCard
-            data={cashYield}
-            canRefresh={isPmOrAbove}
-            canBackfill={isSuperAdmin}
-            onReload={reloadCashYield}
-          />
-        )}
       </div>
         </>
       )}
@@ -1332,8 +1227,8 @@ export default function Portfolio() {
   );
 }
 
-// The book an analyst sees. Officers keep the chart, the ledger, and
-// the treasury sleeves; this is holdings, one cash figure, and the total.
+// The book an analyst sees. Officers keep the chart and the ledger;
+// this is holdings, one cash figure, and the total.
 function SimplePortfolio({ data, loading, error, onRefresh }) {
   const [selected, setSelected] = useState(null);
   const holdings = data?.holdings || [];
@@ -1461,57 +1356,6 @@ function ReturnText({ value }) {
     <span className={`font-semibold tabular-nums ${n >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
       {fmtPct(n)}
     </span>
-  );
-}
-
-// Inline sub-row rendered under the CASH row when the user expands it.
-// Sits inside the same <tbody> as the rest of the holdings table, so it
-// inherits the column widths and divider styling — the only deltas are
-// a slightly lighter background and the indented ticker chevron.
-function CashSubRow({ ticker, name, sector, balance, interest, rate }) {
-  return (
-    <tr className="bg-gold-100/15">
-      <td className="py-2 pr-4 pl-6">
-        <div className="font-semibold text-navy">↳ {ticker}</div>
-        <div className="text-xs text-navy-400 truncate max-w-[220px]">{name}</div>
-      </td>
-      <td className="py-2 pr-4 text-xs text-navy-400">{sector || '—'}</td>
-      <td className="py-2 pr-4 text-right tabular-nums">—</td>
-      <td className="py-2 pr-4 text-right tabular-nums">—</td>
-      <td className="py-2 pr-4 text-right tabular-nums">—</td>
-      <td className="py-2 pr-4 text-right tabular-nums font-semibold">
-        {fmtMoney(balance, { cents: true })}
-      </td>
-      <td className="py-2 pr-4 text-right tabular-nums text-navy-400">—</td>
-      <td className="py-2 pr-4 text-right tabular-nums text-navy-400">
-        {interest != null ? `≈${fmtMoney(interest, { cents: true })}` : '—'}
-      </td>
-      <td className="py-2 pr-4 text-right tabular-nums text-navy-400">{rate}</td>
-    </tr>
-  );
-}
-
-// Mobile equivalent — compact card with the same fields the sub-row
-// shows on desktop.
-function CashSubCard({ ticker, name, balance, interest, rate }) {
-  return (
-    <div className="ml-3 rounded-lg border border-navy-100 bg-gold-100/15 px-3 py-2">
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="min-w-0">
-          <div className="font-semibold text-navy">↳ {ticker}</div>
-          <div className="truncate text-[11px] text-navy-400">{name}</div>
-        </div>
-        <div className="text-right tabular-nums">
-          <div className="font-semibold text-navy">
-            {fmtMoney(balance, { cents: true })}
-          </div>
-          <div className="text-[10px] text-navy-400">{rate}</div>
-        </div>
-      </div>
-      <div className="mt-1 text-[11px] text-navy-400">
-        est. interest ≈{fmtMoney(interest, { cents: true })}
-      </div>
-    </div>
   );
 }
 
