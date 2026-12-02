@@ -28,12 +28,21 @@ test('the portfolio page puts public relations on the same rank as communication
   );
 });
 
-test('the dashboard does not request treasury detail below that gate', () => {
+test('the dashboard does not request treasury detail at all', () => {
+  // It used to fetch cash-yield for officers and add the estimate to
+  // the headline. The headline is the marked book now, for everyone,
+  // so the dashboard has no reason to ask.
   const dash = src('../../../client/src/pages/Dashboard.jsx');
-  const at = dash.indexOf("'/holdings/cash-yield'");
-  assert.ok(at > 0, 'dashboard still knows about cash-yield');
-  const window = dash.slice(Math.max(0, at - 280), at);
-  assert.match(window, /isPmOrAbove/);
+  assert.equal(dash.includes('/holdings/cash-yield'), false);
+});
+
+test('no page adds the cash-interest estimate to the fund value', () => {
+  // The custodian pays interest into the cash balance. An estimate
+  // added on top counts it twice.
+  for (const file of ['Dashboard.jsx', 'Portfolio.jsx']) {
+    const page = src(`../../../client/src/pages/${file}`);
+    assert.doesNotMatch(page, /totalValue\s*\+/, file);
+  }
 });
 
 test('fieldwork is not a navigation item', () => {

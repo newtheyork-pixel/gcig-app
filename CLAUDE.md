@@ -1631,16 +1631,23 @@ path that can fail should carry a counter on both ends of itself.
   used as a search tiebreaker; that premise holds only for the head of
   the file, so never use `rank` as a size proxy. Real market caps come
   from `getMarketCaps` (profile2 only, one call per symbol, 24h cache).
-- **The website and PM disagree on the fund's value on purpose (Aug
-  '26)**: the site shows $137,070 and PM $135,464, and the difference is
-  exactly `estimatedInterestEarned` from `/holdings/cash-yield` —
-  simulated interest on the BDA and FGTXX sleeves since inception, added
-  per the treasurer's instruction. `Portfolio.jsx` is candid that it
-  leans optimistic because the sheet already carries most of it, and the
-  payload carries `isEstimate: true`. PM shows the MARKED total and
-  prints the reconciliation beneath it. Do not "fix" either number into
-  the other without the treasurer: they answer different questions, and
-  the only real defect was that neither screen mentioned the other.
+- **The fund's value is the marked book, with no interest estimate on
+  top (Dec '26)**: from Aug '26 the site added `estimatedInterestEarned`
+  from `/holdings/cash-yield` to the headline for officers, so the site
+  and PM disagreed on purpose. The Goldman statement ended that. The
+  custodian pays interest into the cash balance (BDA and FGTXX), so its
+  total already holds it, and the book's cash line mirrors that total.
+  The add counted the money twice, about two points of "since
+  inception". Thomas asked for it to come off on 2 Dec. If the book's
+  cash ever trails the custodian, post the interest actually paid to
+  the cash ledger; never estimate onto the total. The Cash sleeves card
+  still shows the estimate, labelled as already inside cash. Since
+  inception is the marked total over capital put in (`TOTAL_INVESTED`,
+  $125,000). Goldman's "Unrealized Gain/Loss" is smaller because it
+  leaves out sold-stock profit, dividends and interest already banked.
+  Two things still open: the Mac PM panel adds the estimate to its
+  headline and SINCE BUY until its next release, and `cashInterest.js`
+  hardcodes BDA at $0 when the statement shows most of the cash there.
 - **EDGAR rate-limits, and we used to call that broken data (Jul '26)**:
   SEC publishes a cap of ten requests a second and answers a burst above
   it with 403 or 429. Every ticker panel reads from EDGAR, so opening
