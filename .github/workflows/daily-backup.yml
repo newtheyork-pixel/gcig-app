@@ -1,11 +1,20 @@
 name: Daily Postgres Backup
 
-# Runs every day at 08:00 UTC (4am ET) — off-peak for the club.
+# Runs every day at 08:00 UTC (4am ET), off-peak for the club.
 # Manual trigger also available from the Actions tab.
 on:
   schedule:
     - cron: '0 8 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Naming bash explicitly turns on pipefail. Without it a failed pg_dump piped
+# into gzip counts as success and an empty file gets uploaded as a backup.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   backup:
@@ -13,50 +22,58 @@ jobs:
     steps:
       - name: Install pg_dump 16
         run: |
-          sudo sh -c 'echo "deb http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
-          wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo apt-key add -
           sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-16
+          /usr/lib/postgresql/16/bin/pg_dump --version
 
       - name: Dump database
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          STAMP=$(date -u +%Y-%m-%d)
-          pg_dump --no-owner --no-privileges "$DATABASE_URL" | gzip > "gcig-$STAMP.sql.gz"
-          ls -lh gcig-*.sql.gz
+          FILE="gcig-$(date -u +%Y-%m-%d).sql.gz"
+          echo "FILE=$FILE" >> "$GITHUB_ENV"
+          /usr/lib/postgresql/16/bin/pg_dump --no-owner --no-privileges "$DATABASE_URL" | gzip > "$FILE"
+          ls -lh "$FILE"
+
+      # These logs are public: print counts only, never rows.
+      - name: Check the dump is complete
+        run: |
+          gzip -t "$FILE"
+          zcat "$FILE" | tail -n 20 | grep -c 'PostgreSQL database dump complete' > /dev/null
+          TABLES=$(zcat "$FILE" | grep -c '^CREATE TABLE ')
+          echo "Tables in dump: $TABLES"
+          [ "$TABLES" -ge 20 ]
+          for T in User Holding HoldingLot Transaction; do
+            ROWS=$(zcat "$FILE" | awk -v start="COPY public.\"$T\" " \
+              'index($0, start) == 1 {on = 1; next} on && $0 == "\\." {on = 0} on {n++} END {print n + 0}')
+            if [ "$ROWS" -eq 0 ]; then
+              echo "::error::Table $T is missing or empty in the dump"
+              exit 1
+            fi
+          done
+          echo "Dump is complete"
 
       - name: Upload to Cloudflare R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BACKUPS_BUCKET }}
         run: |
-          STAMP=$(date -u +%Y-%m-%d)
-          aws s3 cp "gcig-$STAMP.sql.gz" "s3://$R2_BUCKET/backups/gcig-$STAMP.sql.gz" \
-            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" \
-            --region auto
-          echo "Backup uploaded to s3://$R2_BUCKET/backups/gcig-$STAMP.sql.gz"
+          ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          aws s3 cp "$FILE" "s3://$R2_BUCKET/backups/$FILE" \
+            --endpoint-url "$ENDPOINT" --region auto --no-progress
+          # Read the copy back and compare it with what was dumped.
+          aws s3 cp "s3://$R2_BUCKET/backups/$FILE" readback.sql.gz \
+            --endpoint-url "$ENDPOINT" --region auto --no-progress
+          cmp "$FILE" readback.sql.gz
+          echo "Backup uploaded and read back: $FILE"
 
-      - name: Keep only last 30 days of backups
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ secrets.R2_BACKUPS_BUCKET }}
-        run: |
-          CUTOFF=$(date -u -d '30 days ago' +%Y-%m-%d)
-          aws s3 ls "s3://$R2_BUCKET/backups/" \
-            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" \
-            --region auto |
-          awk '{print $4}' | while read -r FILE; do
-            [ -z "$FILE" ] && continue
-            NAME_STAMP=$(echo "$FILE" | sed -E 's/^gcig-([0-9-]{10}).*/\1/')
-            if [ "$NAME_STAMP" \< "$CUTOFF" ]; then
-              aws s3 rm "s3://$R2_BUCKET/backups/$FILE" \
-                --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" \
-                --region auto
-              echo "Pruned $FILE"
-            fi
-          done
+      # Deleting old backups is off on purpose. The job was broken from
+      # 2026-10-22, so a 30-day cutoff would remove every older backup on the
+      # first good run. Before turning it back on, make it always keep the
+      # newest 30 files whatever their age.
