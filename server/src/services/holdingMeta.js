@@ -19,6 +19,8 @@ const STATIC_META = {
   VGT: { name: 'Vanguard Information Technology Index Fund ETF', sector: 'Information Technology' },
   ROBO: { name: 'ROBO Global Robotics and Automation Index ETF', sector: 'Industrials' },
   SHLD: { name: 'Global X Defense Tech ETF', sector: 'Industrials' },
+  FTEC: { name: 'Fidelity MSCI Information Technology Index ETF', sector: 'Information Technology' },
+  CIBR: { name: 'First Trust NASDAQ Cybersecurity ETF', sector: 'Information Technology' },
 };
 
 export async function fetchTickerProfile(ticker) {
