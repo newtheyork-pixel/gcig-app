@@ -13,6 +13,7 @@ import {
 import heroSkyline from '../brand/hero-skyline.webp';
 import fieldVisitJpmorgan from '../brand/plates/field-visit.webp';
 import fieldVisitPerman from '../brand/plates/field-visit-2.webp';
+import fieldVisitNasdaq from '../brand/plates/nasdaq-marketsite.webp';
 
 // Public landing for The Griffin Fund. Modeled on Select Equity Group's
 // website: text-forward, institutional, restrained palette (white page, navy
@@ -725,6 +726,19 @@ function FieldVisit() {
           pictured="Pictured: Jacob Perman '16, addressing the club."
           className="mt-20 md:mt-32"
         />
+        <FieldPlate
+          src={fieldVisitNasdaq}
+          width={2200}
+          height={1237}
+          alt="The Griffin Fund group standing behind the Nasdaq desk at Nasdaq MarketSite in Times Square, with the Grace Church School logo on the wall, December 2026."
+          eyebrow="Nasdaq · December 2026"
+          caption="We spent a morning at Nasdaq in Times Square, toured the studio, and took a turn behind the desk."
+          plateNumeral="03"
+          plateLabel="Plate III"
+          pictured="Pictured: The group at Nasdaq MarketSite."
+          captionBelow
+          className="mt-20 md:mt-32"
+        />
       </div>
     </section>
   );
@@ -744,6 +758,9 @@ function FieldPlate({
   plateNumeral,
   plateLabel,
   pictured,
+  width = 2200,
+  height = 1650,
+  captionBelow = false,
   showWatermark = false,
   className = '',
 }) {
@@ -826,23 +843,27 @@ function FieldPlate({
           <img
             src={src}
             alt={alt}
-            width={2200}
-            height={1650}
+            width={width}
+            height={height}
             decoding="async"
             className="block h-auto w-full"
           />
 
-          {/* Lower scrim — a soft navy-to-transparent gradient that
-              sits behind the caption so type lifts off the image
-              instead of fighting it. */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-0 left-0 right-0 h-2/5"
-            style={{
-              background:
-                'linear-gradient(to top, rgba(13,22,38,0.62) 0%, rgba(13,22,38,0.20) 55%, transparent 100%)',
-            }}
-          />
+          {!captionBelow && (
+            <>
+              {/* Lower scrim — a soft navy-to-transparent gradient that
+                  sits behind the caption so type lifts off the image
+                  instead of fighting it. */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-0 left-0 right-0 h-2/5"
+                style={{
+                  background:
+                    'linear-gradient(to top, rgba(13,22,38,0.62) 0%, rgba(13,22,38,0.20) 55%, transparent 100%)',
+                }}
+              />
+            </>
+          )}
 
           {/* Index label — top-right, tiny tracked caps. */}
           <div
@@ -861,29 +882,53 @@ function FieldPlate({
             </div>
           </div>
 
-          {/* Caption — bottom-left, magazine-style. Date underline draws
-              in after the words land. */}
-          <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-10 md:bottom-7 md:left-7 md:right-auto md:max-w-md">
-            <div
-              className="text-[10px] font-semibold uppercase tracking-[0.28em] text-gold-300 md:text-[11px] md:tracking-[0.32em]"
-              style={{
-                opacity: seen ? 1 : 0,
-                transform: `translateY(${seen ? 0 : 10}px)`,
-                transition: `opacity 800ms ${E} 1700ms, transform 800ms ${E} 1700ms`,
-              }}
-            >
-              <span className="fv-figcap-line">{eyebrow}</span>
-            </div>
-            <p className="mt-2 font-serif text-lg leading-snug text-white md:mt-3 md:text-2xl">
-              {seen ? (
-                <WordReveal text={caption} base={1900} step={38} duration={800} />
-              ) : (
-                <span style={{ opacity: 0 }}>{caption}</span>
-              )}
-            </p>
-          </div>
+          {!captionBelow && (
+            <>
+              {/* Caption — bottom-left, magazine-style. Date underline draws
+                  in after the words land. */}
+              <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-10 md:bottom-7 md:left-7 md:right-auto md:max-w-md">
+                <div
+                  className="text-[10px] font-semibold uppercase tracking-[0.28em] text-gold-300 md:text-[11px] md:tracking-[0.32em]"
+                  style={{
+                    opacity: seen ? 1 : 0,
+                    transform: `translateY(${seen ? 0 : 10}px)`,
+                    transition: `opacity 800ms ${E} 1700ms, transform 800ms ${E} 1700ms`,
+                  }}
+                >
+                  <span className="fv-figcap-line">{eyebrow}</span>
+                </div>
+                <p className="mt-2 font-serif text-lg leading-snug text-white md:mt-3 md:text-2xl">
+                  {seen ? (
+                    <WordReveal text={caption} base={1900} step={38} duration={800} />
+                  ) : (
+                    <span style={{ opacity: 0 }}>{caption}</span>
+                  )}
+                </p>
+              </div>
+            </>
+          )}
         </div>
       </figure>
+
+      {/* A pale subject at the bottom of the frame swallows white
+          type, and on a phone the overlay covers the people. Those
+          plates carry the caption on the page instead. */}
+      {captionBelow && (
+        <div
+          className="mx-auto mt-6 max-w-[1080px] md:mt-8"
+          style={{
+            opacity: seen ? 1 : 0,
+            transition: `opacity 900ms ${E} 1500ms`,
+          }}
+        >
+          <div className="text-[10px] font-semibold uppercase tracking-[0.28em] text-gold-700 md:text-[11px] md:tracking-[0.32em]">
+            {eyebrow}
+          </div>
+          <p className="mt-2 max-w-2xl font-serif text-lg leading-snug text-navy md:mt-3 md:text-2xl">
+            {caption}
+          </p>
+        </div>
+      )}
 
       {/* Footer line beneath the figure — pictured tag + plate number,
           like a print plate. Animates in last. */}
