@@ -10,10 +10,9 @@ import {
   ericWinter,
   eliFriedman,
 } from '../brand/headshots.js';
-import heroSkyline from '../brand/hero-skyline.webp';
+import nasdaqGroup from '../brand/plates/nasdaq-marketsite.webp';
 import fieldVisitJpmorgan from '../brand/plates/field-visit.webp';
 import fieldVisitPerman from '../brand/plates/field-visit-2.webp';
-import fieldVisitNasdaq from '../brand/plates/nasdaq-marketsite.webp';
 
 // Public landing for The Griffin Fund. Modeled on Select Equity Group's
 // website: text-forward, institutional, restrained palette (white page, navy
@@ -308,60 +307,6 @@ function useScrollProgress() {
   return [ref, p];
 }
 
-// Mouse-spring parallax for the hero. Subtly translates a target ref
-// based on cursor position inside the section, with a critically-damped
-// lerp so it trails the cursor instead of snapping.
-function useHeroParallax(scopeRef, targetRef, range = 12) {
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    // Safari still paints the broken-image glyph on a large <img>
-    // inside a transformed ancestor (same failure as the field
-    // plates). Chrome is fine. Skip the mouse-spring here so the
-    // skyline has no transform on it or above it.
-    const ua = navigator.userAgent;
-    if (/Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Android|Edg/i.test(ua)) return;
-    const scope = scopeRef.current;
-    const target = targetRef.current;
-    if (!scope || !target) return;
-
-    let tx = 0, ty = 0, cx = 0, cy = 0;
-    let raf = null, inside = false;
-
-    function onMove(e) {
-      const r = scope.getBoundingClientRect();
-      const nx = (e.clientX - r.left) / r.width - 0.5;
-      const ny = (e.clientY - r.top) / r.height - 0.5;
-      tx = nx * range;
-      ty = ny * (range * 0.6);
-      inside = true;
-      if (!raf) raf = requestAnimationFrame(tick);
-    }
-    function onLeave() {
-      tx = 0;
-      ty = 0;
-      inside = false;
-      if (!raf) raf = requestAnimationFrame(tick);
-    }
-    function tick() {
-      cx += (tx - cx) * 0.06;
-      cy += (ty - cy) * 0.06;
-      target.style.transform = `translate3d(${cx.toFixed(2)}px, ${cy.toFixed(2)}px, 0) scale(1.04)`;
-      if (Math.abs(tx - cx) > 0.05 || Math.abs(ty - cy) > 0.05 || inside) {
-        raf = requestAnimationFrame(tick);
-      } else {
-        raf = null;
-      }
-    }
-    scope.addEventListener('pointermove', onMove, { passive: true });
-    scope.addEventListener('pointerleave', onLeave);
-    return () => {
-      scope.removeEventListener('pointermove', onMove);
-      scope.removeEventListener('pointerleave', onLeave);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [scopeRef, targetRef, range]);
-}
-
 export default function Landing() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -421,17 +366,8 @@ function Header() {
 }
 
 function Hero() {
-  const sectionRef = useRef(null);
-  const bgRef = useRef(null);
-  useHeroParallax(sectionRef, bgRef, 18);
-
   return (
-    <section ref={sectionRef} className="relative border-b border-navy-50 overflow-hidden">
-      {/* Skyline is a hashed <img>, not /hero-skyline.webp and not a
-          CSS background. Safari blanks a background-image, or a
-          large <img> under a transform, and it will reuse a poisoned
-          cache of the stable public URL. Vite hashes this into
-          /assets/ like the field plates. Parallax is Chrome-only. */}
+    <section className="relative border-b border-navy-50 bg-white">
       <style>{`
         @keyframes heroEyebrowFade {
           from { opacity: 0; transform: translateY(8px); }
@@ -442,48 +378,41 @@ function Hero() {
           .hero-eyebrow { animation: none; }
         }
       `}</style>
-      <div
-        ref={bgRef}
-        className="pointer-events-none absolute inset-0"
-        aria-hidden="true"
-      >
-        <img
-          src={heroSkyline}
-          alt=""
-          width={1920}
-          height={1280}
-          decoding="async"
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      </div>
-      {/* The skyline needs a wash for the navy serif to stay legible, but a
-          flat 75% left it at a quarter strength and the top half of this
-          photo is pale sky, so it read as a blank white page. A gradient
-          keeps the contrast where the words actually are and lets the
-          buildings and the ferry come through lower down. */}
-      <div
-        className="absolute inset-0 bg-gradient-to-br from-white/[0.82] via-white/[0.6] to-white/[0.38]"
-        aria-hidden="true"
+      {/* The photograph stands on its own and the words come after it:
+          type laid over a group portrait lands on the faces. Like the
+          field plates it is an in-flow, Vite-hashed <img> with no
+          transform on it or above it, because Safari paints the
+          broken-image glyph otherwise. Wide screens trim the empty wall
+          above the group; phones get the whole frame. */}
+      <img
+        src={nasdaqGroup}
+        alt="The Griffin Fund group behind the Nasdaq desk at Nasdaq MarketSite in Times Square, with the Grace Church School logo on the wall."
+        width={2200}
+        height={1237}
+        decoding="async"
+        fetchPriority="high"
+        className="block h-auto w-full object-cover md:aspect-[2.2/1]"
+        style={{ objectPosition: '50% 85%' }}
       />
-
-      <div className="relative">
-        <div className="mx-auto max-w-5xl px-4 py-16 md:px-10 md:py-36">
-          <RuleSweep
-            width="w-12 md:w-16"
-            color="bg-gold"
-            className="mb-6 md:mb-8"
+      <div className="mx-auto max-w-5xl px-4 pb-12 pt-4 md:px-10 md:pb-20 md:pt-5">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-navy-400 md:text-[11px] md:tracking-[0.28em]">
+          Nasdaq · December 2026
+        </p>
+        <RuleSweep
+          width="w-12 md:w-16"
+          color="bg-gold"
+          className="mb-6 mt-10 md:mb-8 md:mt-14"
+        />
+        <h1 className="font-serif text-3xl font-semibold leading-[1.15] tracking-tight text-navy md:text-5xl">
+          <WordReveal
+            text="The Griffin Fund was founded on the premise that disciplined investing is best learned by doing, with real capital, rigorous research, and accountability to the school community."
+            base={300}
+            step={45}
+            duration={1000}
           />
-          <h1 className="font-serif text-3xl font-semibold leading-[1.15] tracking-tight text-navy md:text-6xl">
-            <WordReveal
-              text="The Griffin Fund was founded on the premise that disciplined investing is best learned by doing, with real capital, rigorous research, and accountability to the school community."
-              base={300}
-              step={45}
-              duration={1000}
-            />
-          </h1>
-          <div className="hero-eyebrow mt-8 text-[10px] font-semibold uppercase tracking-[0.25em] text-navy-700 md:mt-10 md:text-[11px] md:tracking-[0.3em]">
-            Grace Church School · Est. 2021
-          </div>
+        </h1>
+        <div className="hero-eyebrow mt-8 text-[10px] font-semibold uppercase tracking-[0.25em] text-navy-700 md:mt-10 md:text-[11px] md:tracking-[0.3em]">
+          Grace Church School · Est. 2021
         </div>
       </div>
     </section>
@@ -615,7 +544,7 @@ function Pillar({ pillar, index }) {
 // gated on each plate's own scroll-into-view. The photograph itself is a
 // plain <img> — Safari will not paint a large photo that also carries a
 // CSS filter, clip-path, or Ken Burns transform, and it surfaces as the
-// broken-image glyph. Parallax lives on the wrapper, like the skyline.
+// broken-image glyph.
 // All remaining motion is opt-out via prefers-reduced-motion.
 function FieldVisit() {
   return (
@@ -726,19 +655,6 @@ function FieldVisit() {
           pictured="Pictured: Jacob Perman '16, addressing the club."
           className="mt-20 md:mt-32"
         />
-        <FieldPlate
-          src={fieldVisitNasdaq}
-          width={2200}
-          height={1237}
-          alt="The Griffin Fund group standing behind the Nasdaq desk at Nasdaq MarketSite in Times Square, with the Grace Church School logo on the wall, December 2026."
-          eyebrow="Nasdaq · December 2026"
-          caption="We spent a morning at Nasdaq in Times Square, toured the studio, and took a turn behind the desk."
-          plateNumeral="03"
-          plateLabel="Plate III"
-          pictured="Pictured: The group at Nasdaq MarketSite."
-          captionBelow
-          className="mt-20 md:mt-32"
-        />
       </div>
     </section>
   );
@@ -758,9 +674,6 @@ function FieldPlate({
   plateNumeral,
   plateLabel,
   pictured,
-  width = 2200,
-  height = 1650,
-  captionBelow = false,
   showWatermark = false,
   className = '',
 }) {
@@ -843,27 +756,23 @@ function FieldPlate({
           <img
             src={src}
             alt={alt}
-            width={width}
-            height={height}
+            width={2200}
+            height={1650}
             decoding="async"
             className="block h-auto w-full"
           />
 
-          {!captionBelow && (
-            <>
-              {/* Lower scrim — a soft navy-to-transparent gradient that
-                  sits behind the caption so type lifts off the image
-                  instead of fighting it. */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute bottom-0 left-0 right-0 h-2/5"
-                style={{
-                  background:
-                    'linear-gradient(to top, rgba(13,22,38,0.62) 0%, rgba(13,22,38,0.20) 55%, transparent 100%)',
-                }}
-              />
-            </>
-          )}
+          {/* Lower scrim — a soft navy-to-transparent gradient that
+              sits behind the caption so type lifts off the image
+              instead of fighting it. */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 left-0 right-0 h-2/5"
+            style={{
+              background:
+                'linear-gradient(to top, rgba(13,22,38,0.62) 0%, rgba(13,22,38,0.20) 55%, transparent 100%)',
+            }}
+          />
 
           {/* Index label — top-right, tiny tracked caps. */}
           <div
@@ -882,53 +791,29 @@ function FieldPlate({
             </div>
           </div>
 
-          {!captionBelow && (
-            <>
-              {/* Caption — bottom-left, magazine-style. Date underline draws
-                  in after the words land. */}
-              <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-10 md:bottom-7 md:left-7 md:right-auto md:max-w-md">
-                <div
-                  className="text-[10px] font-semibold uppercase tracking-[0.28em] text-gold-300 md:text-[11px] md:tracking-[0.32em]"
-                  style={{
-                    opacity: seen ? 1 : 0,
-                    transform: `translateY(${seen ? 0 : 10}px)`,
-                    transition: `opacity 800ms ${E} 1700ms, transform 800ms ${E} 1700ms`,
-                  }}
-                >
-                  <span className="fv-figcap-line">{eyebrow}</span>
-                </div>
-                <p className="mt-2 font-serif text-lg leading-snug text-white md:mt-3 md:text-2xl">
-                  {seen ? (
-                    <WordReveal text={caption} base={1900} step={38} duration={800} />
-                  ) : (
-                    <span style={{ opacity: 0 }}>{caption}</span>
-                  )}
-                </p>
-              </div>
-            </>
-          )}
+          {/* Caption — bottom-left, magazine-style. Date underline draws
+              in after the words land. */}
+          <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-10 md:bottom-7 md:left-7 md:right-auto md:max-w-md">
+            <div
+              className="text-[10px] font-semibold uppercase tracking-[0.28em] text-gold-300 md:text-[11px] md:tracking-[0.32em]"
+              style={{
+                opacity: seen ? 1 : 0,
+                transform: `translateY(${seen ? 0 : 10}px)`,
+                transition: `opacity 800ms ${E} 1700ms, transform 800ms ${E} 1700ms`,
+              }}
+            >
+              <span className="fv-figcap-line">{eyebrow}</span>
+            </div>
+            <p className="mt-2 font-serif text-lg leading-snug text-white md:mt-3 md:text-2xl">
+              {seen ? (
+                <WordReveal text={caption} base={1900} step={38} duration={800} />
+              ) : (
+                <span style={{ opacity: 0 }}>{caption}</span>
+              )}
+            </p>
+          </div>
         </div>
       </figure>
-
-      {/* A pale subject at the bottom of the frame swallows white
-          type, and on a phone the overlay covers the people. Those
-          plates carry the caption on the page instead. */}
-      {captionBelow && (
-        <div
-          className="mx-auto mt-6 max-w-[1080px] md:mt-8"
-          style={{
-            opacity: seen ? 1 : 0,
-            transition: `opacity 900ms ${E} 1500ms`,
-          }}
-        >
-          <div className="text-[10px] font-semibold uppercase tracking-[0.28em] text-gold-700 md:text-[11px] md:tracking-[0.32em]">
-            {eyebrow}
-          </div>
-          <p className="mt-2 max-w-2xl font-serif text-lg leading-snug text-navy md:mt-3 md:text-2xl">
-            {caption}
-          </p>
-        </div>
-      )}
 
       {/* Footer line beneath the figure — pictured tag + plate number,
           like a print plate. Animates in last. */}
