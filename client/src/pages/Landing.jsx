@@ -841,8 +841,9 @@ function Leadership() {
     {
       title: 'Presidents',
       members: [
-        { name: 'Sander Olinick', role: 'President', photo: sanderOlinick, size: 'xl' },
         { name: 'Thomas Seirer', role: 'President', photo: thomasSeirer, size: 'xl' },
+        { name: 'Sander Olinick', role: 'President', photo: sanderOlinick, size: 'xl' },
+        { name: 'Eric Winter', role: 'President', photo: ericWinter, size: 'xl' },
       ],
     },
     {
@@ -852,10 +853,9 @@ function Leadership() {
       ],
     },
     {
-      title: 'Chief Investment Officers',
+      title: 'Chief Investment Officer',
       members: [
         { name: 'Cole H. Fader', role: 'Chief Investment Officer', size: 'md' },
-        { name: 'Eric Winter', role: 'Chief Investment Officer', photo: ericWinter, size: 'md' },
       ],
     },
     {
