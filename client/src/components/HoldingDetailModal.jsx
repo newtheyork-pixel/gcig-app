@@ -63,13 +63,14 @@ function tickerInfoError(err) {
 
 export default function HoldingDetailModal({ holding, onClose, onChanged }) {
   const ticker = holding?.ticker;
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, isPmOrAbove } = useAuth();
   const [info, setInfo] = useState(null);
   const [coverage, setCoverage] = useState(null);
   const [earnings, setEarnings] = useState(null); // { covered, date, hour, epsEstimate, ... } or null
   const [consensus, setConsensus] = useState(null); // { covered, strongBuy, buy, hold, sell, ... } or null
   const [filings, setFilings] = useState(null); // [{ form, filingDate, description, url, ... }]
   const [lots, setLots] = useState([]);
+  const [sales, setSales] = useState([]); // null when the request failed
   const [news, setNews] = useState(null);
   const [newsError, setNewsError] = useState('');
   const [thesis, setThesis] = useState(null);
@@ -106,6 +107,7 @@ export default function HoldingDetailModal({ holding, onClose, onChanged }) {
     setConsensus(null);
     setFilings(null);
     setLots([]);
+    setSales([]);
     setNews(null);
     setNewsError('');
     setThesis(null);
@@ -113,6 +115,16 @@ export default function HoldingDetailModal({ holding, onClose, onChanged }) {
     setThesisDraft('');
     setThesisError('');
     setThesisCheck(null);
+    if (isPmOrAbove) {
+      api
+        .get(`/holdings/sales/${encodeURIComponent(ticker)}`)
+        .then(({ data }) => {
+          if (!cancelled) setSales(data);
+        })
+        .catch(() => {
+          if (!cancelled) setSales(null);
+        });
+    }
     api
       .get(`/holdings/${encodeURIComponent(ticker)}/thesis`)
       .then(({ data }) => {
@@ -409,6 +421,10 @@ export default function HoldingDetailModal({ holding, onClose, onChanged }) {
             />
           )}
 
+          {holding && !holding.isCash && isPmOrAbove && (
+            <SalesSection sales={sales} currency={view.currency} />
+          )}
+
           {/* Delete the whole position — for an erroneous / test entry. */}
           {holding && !holding.isCash && isSuperAdmin && (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-red-100 bg-red-50/40 px-3 py-2">
@@ -701,6 +717,89 @@ function Stat({ label, value }) {
       </div>
       <div className="text-sm font-semibold text-navy tabular-nums">
         {value ?? '—'}
+      </div>
+    </div>
+  );
+}
+
+// What we sold. The lots above are only the shares still held, so a sale
+// would otherwise show up as nothing but a smaller number.
+function SalesSection({ sales, currency }) {
+  if (sales && sales.length === 0) return null;
+  const heading = (
+    <div className="mb-2 text-xs font-bold uppercase tracking-wider text-navy-400">Sales</div>
+  );
+  if (!sales) {
+    return (
+      <div>
+        {heading}
+        <div className="text-xs text-navy-400">Sales did not load.</div>
+      </div>
+    );
+  }
+  const shares = sales.reduce((sum, s) => sum + s.shares, 0);
+  const proceeds = sales.reduce((sum, s) => sum + s.shares * s.pricePerShare, 0);
+  return (
+    <div>
+      {heading}
+      <div className="overflow-x-auto rounded-lg border border-navy-100">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="bg-navy-50 text-left text-[10px] uppercase tracking-wider text-navy-400">
+              <th className="px-3 py-2">Recorded</th>
+              <th className="px-3 py-2 text-right">Shares Sold</th>
+              <th className="px-3 py-2 text-right">Price</th>
+              <th className="px-3 py-2 text-right">Proceeds</th>
+              <th className="px-3 py-2 text-right">Realized Gain</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-navy-50">
+            {sales.map((s) => (
+              <tr key={s.key}>
+                <td className="px-3 py-2 text-navy">
+                  {format(new Date(s.recordedAt), 'MMM d, yyyy')}
+                  {s.approvalId != null && (
+                    <span className="ml-1 text-navy-400">Approval #{s.approvalId}</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums text-navy">
+                  {s.shares.toLocaleString('en-US')}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums text-navy">
+                  {fmtMoney(s.pricePerShare, currency)}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums text-navy">
+                  {fmtMoney(s.shares * s.pricePerShare, currency)}
+                </td>
+                <td
+                  className={`px-3 py-2 text-right tabular-nums font-semibold ${
+                    s.realizedPnl == null
+                      ? 'text-navy-400'
+                      : s.realizedPnl >= 0
+                      ? 'text-emerald-600'
+                      : 'text-red-600'
+                  }`}
+                  title={s.realizedPnl == null ? 'No gain was booked for this sale' : undefined}
+                >
+                  {fmtMoney(s.realizedPnl, currency)}
+                </td>
+              </tr>
+            ))}
+            {sales.length > 1 && (
+              <tr className="bg-navy-50/50 font-semibold">
+                <td className="px-3 py-2 text-navy">Total</td>
+                <td className="px-3 py-2 text-right tabular-nums text-navy">
+                  {shares.toLocaleString('en-US')}
+                </td>
+                <td />
+                <td className="px-3 py-2 text-right tabular-nums text-navy">
+                  {fmtMoney(proceeds, currency)}
+                </td>
+                <td />
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   );
