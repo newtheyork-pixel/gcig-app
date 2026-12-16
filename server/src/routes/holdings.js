@@ -162,6 +162,7 @@ import {
   executeBulkTrades,
   TradeExecutionError,
 } from '../services/tradeExecution.js';
+import { getSalesForTicker } from '../services/positionSales.js';
 import { importFromSheet, PortfolioImportError } from '../services/portfolioImport.js';
 import { enrichHoldingsMeta } from '../services/holdingMeta.js';
 import { getHistory } from '../services/priceHistory.js';
@@ -843,6 +844,18 @@ router.get('/lots/:ticker', async (req, res) => {
     orderBy: { buyDate: 'asc' },
   });
   res.json(lots);
+});
+
+// What we sold of one position. Same gate as the ledger and the trade
+// approvals, which are the two places these rows come from.
+router.get('/sales/:ticker', requireRole('PortfolioManager'), async (req, res, next) => {
+  try {
+    const t = String(req.params.ticker || '').trim().toUpperCase();
+    if (!validTicker(t)) return res.status(400).json({ error: 'Invalid ticker' });
+    res.json(await getSalesForTicker(t));
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Lots are authoritative for a position's shares + blended cost, so every
