@@ -167,6 +167,7 @@ import { captureDailySnapshot } from '../services/snapshotCapture.js';
 import { importFromSheet, PortfolioImportError } from '../services/portfolioImport.js';
 import { enrichHoldingsMeta } from '../services/holdingMeta.js';
 import { getHistory } from '../services/priceHistory.js';
+import { ledgerRowEdit } from '../services/ledgerEdit.js';
 import { readableDescription } from '../services/companyDescription.js';
 import {
   computeSnapshotCorrections,
@@ -1107,6 +1108,24 @@ router.post('/transactions', requireSuperAdmin, async (req, res, next) => {
     });
     res.status(201).json({ transaction: row, cash: await getCashBalance() });
   } catch (err) {
+    next(err);
+  }
+});
+
+// Correct when a ledger row happened, or its note. A basket recorded in
+// bulk carries the day it was typed in, not the day it traded; this is how
+// that day is put right. Amounts and trade fields cannot be changed here
+// (see services/ledgerEdit.js), so the cash balance never moves.
+router.put('/transactions/:id', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid id' });
+    const edit = ledgerRowEdit(req.body);
+    if (edit.error) return res.status(400).json({ error: edit.error });
+    const row = await prisma.transaction.update({ where: { id }, data: edit.data });
+    res.json({ transaction: row, cash: await getCashBalance() });
+  } catch (err) {
+    if (err?.code === 'P2025') return res.status(404).json({ error: 'Transaction not found' });
     next(err);
   }
 });
