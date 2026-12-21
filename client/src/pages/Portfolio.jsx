@@ -917,7 +917,9 @@ export default function Portfolio() {
 
       <SectorAllocation holdings={holdings} totalValue={totals.totalValue} />
 
-      {data?.source === 'db' && <CashLedgerCard onReset={load} />}
+      {data?.source === 'db' && (
+        <CashLedgerCard onReset={load} holdings={holdings} onOpenHolding={setSelectedHolding} />
+      )}
 
       <div className="mt-6">
         <Card
