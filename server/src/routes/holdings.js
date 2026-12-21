@@ -163,6 +163,7 @@ import {
   TradeExecutionError,
 } from '../services/tradeExecution.js';
 import { getSalesForTicker } from '../services/positionSales.js';
+import { captureDailySnapshot } from '../services/snapshotCapture.js';
 import { importFromSheet, PortfolioImportError } from '../services/portfolioImport.js';
 import { enrichHoldingsMeta } from '../services/holdingMeta.js';
 import { getHistory } from '../services/priceHistory.js';
@@ -220,44 +221,29 @@ router.post('/snapshot/daily', async (req, res) => {
     return res.status(401).json({ error: 'Invalid cron secret' });
   }
   try {
-    // Skip the 20-min memory cache so the cron always gets a fresh read of
-    // the sheet (otherwise a user who opened the page 15 min earlier could
-    // freeze today's snapshot at pre-close prices).
-    const data = await getSheetPortfolio({ forceFresh: true });
-    if (data.totals.totalValue <= 0) {
-      return res.status(400).json({ error: 'Sheet returned zero total value' });
+    // One rule, kept in snapshotCapture.js: the row is the book at a New
+    // York close, filed under that session's date, and saved once. This
+    // job often runs hours late, so it must not stamp the server's own
+    // date, and it must not save a mid-session price if it lands while
+    // the market is open. The server's own evening job normally saved the
+    // row already; then this call changes nothing.
+    const r = await captureDailySnapshot();
+    if (r.ok) {
+      // No figures in the reply. The caller is a GitHub Action on a public
+      // repository and it prints this body into a public log.
+      return res.json({ ok: true, date: r.date, saved: r.saved });
     }
-    // A position whose GOOGLEFINANCE cell is stuck on #N/A contributes
-    // $0 to the total, so the "total" is really the book minus that
-    // position. Serving a live page that number is survivable; freezing
-    // it into the permanent value chart is not — the dip would read as
-    // a real loss forever. Refuse and let the next cron try again.
-    if ((data.totals.unpricedCount ?? 0) > 0) {
-      console.warn(
-        `Daily snapshot skipped: ${data.totals.unpricedCount} position(s) unpriced in the sheet — refusing to freeze a partial total.`
-      );
-      return res.status(409).json({ error: 'Sheet has unpriced positions — snapshot skipped' });
+    if (r.skipped === 'market-open') {
+      // A quiet 200 would hide a missing day.
+      return res
+        .status(409)
+        .json({ error: `Market is open and ${r.date} has no snapshot yet` });
     }
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const snap = await prisma.portfolioSnapshot.upsert({
-      where: { date: today },
-      update: {
-        totalValue: data.totals.totalValue,
-        cashValue: data.totals.cashValue,
-      },
-      create: {
-        date: today,
-        totalValue: data.totals.totalValue,
-        cashValue: data.totals.cashValue,
-      },
-    });
-    res.json({
-      ok: true,
-      date: snap.date,
-      totalValue: snap.totalValue,
-      cashValue: snap.cashValue,
-    });
+    if (r.skipped === 'unpriced') {
+      console.warn('Daily snapshot skipped: a position has no price, refusing to save a partial total.');
+      return res.status(409).json({ error: 'A position has no price, snapshot skipped' });
+    }
+    return res.status(400).json({ error: 'Portfolio returned zero total value' });
   } catch (err) {
     // This endpoint precedes verifyJwt, so a reflected err.message could leak
     // internals (the private sheet id, Prisma errors) to an unauthenticated
@@ -334,31 +320,10 @@ router.get('/quotes', async (_req, res) => {
     // from a live quote where it can.
     const data = { ...raw, holdings: await withResolvedDayChange(raw.holdings) };
 
-    // Write a daily snapshot for today from the sheet total + cash.
-    // Only when every position priced: an #N/A GOOGLEFINANCE cell
-    // parses to null and quietly drops that position from the total,
-    // and the durable value chart must never inherit that dip. The
-    // live payload still goes out below — the gate is on the write.
-    if ((data.totals.unpricedCount ?? 0) > 0) {
-      console.warn(
-        `Snapshot upsert skipped: ${data.totals.unpricedCount} position(s) unpriced in the sheet.`
-      );
-    } else if (data.totals.totalValue > 0) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      await prisma.portfolioSnapshot.upsert({
-        where: { date: today },
-        update: {
-          totalValue: data.totals.totalValue,
-          cashValue: data.totals.cashValue,
-        },
-        create: {
-          date: today,
-          totalValue: data.totals.totalValue,
-          cashValue: data.totals.cashValue,
-        },
-      });
-    }
+    // Reading the book writes nothing. This route used to overwrite
+    // today's snapshot on every page load, so a day's saved value was
+    // whatever the last visitor saw. The close is saved once, by
+    // captureDailySnapshot, after the market has shut.
 
     res.json(data);
   } catch (err) {

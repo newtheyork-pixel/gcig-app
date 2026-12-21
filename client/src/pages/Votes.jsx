@@ -140,8 +140,8 @@ export default function Votes() {
   }, []);
 
   // Holdings feed the Sell-vote position picker, which only execs ever see.
-  // Gating on isAdmin also keeps /holdings/quotes (and its daily-snapshot
-  // write) from firing for general members who open the Votes page.
+  // Gating on isAdmin also keeps /holdings/quotes from firing for general
+  // members who open the Votes page.
   useEffect(() => {
     if (isAdmin) loadHoldings();
   }, [isAdmin]);

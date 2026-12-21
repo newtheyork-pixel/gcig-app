@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format, formatDistanceToNow } from 'date-fns';
+import { format, formatDistanceToNow, endOfDay, subDays } from 'date-fns';
 import {
   AreaChart,
   Area,
@@ -12,6 +12,7 @@ import {
 import { ArrowUpRight, Newspaper, X } from 'lucide-react';
 import api from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { snapshotDay } from '../utils/snapshotDay.js';
 
 // ---------------------------------------------------------------------------
 // Home. Pulls from three existing endpoints:
@@ -25,7 +26,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 // Starting capital + cash infusions the club has added. Mirrors Portfolio.jsx.
 const INITIAL_CAPITAL = 100_000;
 const CASH_FLOWS = [
-  { date: new Date('2026-01-29T12:00:00Z'), amount: 25_000 },
+  { date: snapshotDay('2026-01-29'), amount: 25_000 },
 ];
 const TOTAL_INVESTED =
   INITIAL_CAPITAL + CASH_FLOWS.reduce((s, cf) => s + cf.amount, 0);
@@ -43,10 +44,6 @@ function localDay(d) {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${d.getFullYear()}-${m}-${day}`;
-}
-
-function utcDay(d) {
-  return d.toISOString().slice(0, 10);
 }
 
 function fmtPct(n, digits = 2) {
@@ -107,7 +104,8 @@ export default function Dashboard() {
   const normalizedHistory = useMemo(
     () =>
       (history || []).map((s) => ({
-        date: new Date(s.date),
+        // The snapshot's own calendar day (see utils/snapshotDay.js).
+        date: snapshotDay(s.date),
         value: Number(s.totalValue || 0),
         cash: Number(s.cashValue || 0),
       })),
@@ -283,7 +281,8 @@ function PortfolioHero({ totals, holdings, history }) {
     if (!history || history.length < 2 || totalValue == null)
       return { weekPct: null, ytdPct: null };
     const now = new Date();
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    // The close seven days back, whatever the hour now.
+    const weekAgo = endOfDay(subDays(now, 7));
     const yearStart = new Date(now.getFullYear(), 0, 1);
     const findOnOrBefore = (target) =>
       [...history].reverse().find((h) => h.date <= target) || history[0];
@@ -319,7 +318,7 @@ function PortfolioHero({ totals, holdings, history }) {
     const now = new Date();
     const todayKey = localDay(now);
     const last = rows[rows.length - 1];
-    const lastKey = last ? utcDay(new Date(last.ts)) : null;
+    const lastKey = last ? localDay(new Date(last.ts)) : null;
     if (lastKey === todayKey) {
       rows[rows.length - 1] = { ts: now.getTime(), value: totalValue };
     } else {

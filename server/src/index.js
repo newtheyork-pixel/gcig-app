@@ -52,6 +52,7 @@ import { readableDescription } from './services/companyDescription.js';
 import watchlistRoutes from './routes/watchlist.js';
 import { runDueSends } from './services/outreachScheduler.js';
 import { sweepAll } from './services/replySweep.js';
+import { captureDailySnapshot } from './services/snapshotCapture.js';
 import gmailRoutes from './routes/gmail.js';
 import davRoutes from './routes/dav.js';
 import subscriptionRoutes from './routes/subscriptions.js';
@@ -158,7 +159,12 @@ app.use('/api', guestFirewall);
 // Serve uploaded files (PDF, PPTX)
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
-app.get('/api/health', (_req, res) => res.json({ ok: true }));
+// `commit` is the build Render is running (RENDER_GIT_COMMIT is set by
+// Render), so a deploy can be confirmed from outside. The repository is
+// public, so the hash tells a visitor nothing new.
+app.get('/api/health', (_req, res) =>
+  res.json({ ok: true, commit: (process.env.RENDER_GIT_COMMIT || '').slice(0, 7) || undefined })
+);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
@@ -379,10 +385,27 @@ cron.schedule('*/5 * * * *', () => {
 cron.schedule('15 22 * * *', () => { warmPeopleAndDescriptions(); },
   { timezone: 'America/New_York' });
 
+// The day's closing value, saved once the close has settled: 16:45 New
+// York on weekdays, then a retry every quarter hour until midnight in case
+// that try could not price the book or the server was restarting. A saved
+// day is left alone, so the retries cost one lookup. The GitHub job still
+// calls /snapshot/daily later as one more try.
+const saveDailySnapshot = () =>
+  captureDailySnapshot()
+    .then((r) => {
+      if (r.ok && r.saved) console.log(`[cron] daily snapshot: saved ${r.date}`);
+      else if (!r.ok) console.warn(`[cron] daily snapshot: skipped (${r.skipped}) ${r.date}`);
+    })
+    .catch((err) => console.error('[cron] daily snapshot failed:', err.message));
+cron.schedule('45 16 * * 1-5', saveDailySnapshot, { timezone: 'America/New_York' });
+cron.schedule('*/15 17-23 * * 1-5', saveDailySnapshot, { timezone: 'America/New_York' });
+
 // awake, just doesn't fire if nobody's pinged the API for 15+ min.
 // The lazy /day-in-review endpoint is the safety net either way.
 cron.schedule(
-  '5 16 * * *',
+  // 16:50, after the 16:45 job has saved the day's close: the brief states
+  // the day's move from that saved value.
+  '50 16 * * *',
   () => {
     console.log('[cron] day-in-review: regenerating after 4pm ET close');
     regenerateDayInReview({ force: true })
