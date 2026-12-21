@@ -37,6 +37,7 @@ import {
   sendBundledTradeEnvelope,
   getEnvelope,
 } from '../services/docusign.js';
+import { envelopeUpdate, normalizeEnvelopeStatus } from '../services/docusignSync.js';
 import {
   executeTradeRequest,
   recordTradeRequestFilled,
@@ -66,13 +67,6 @@ async function fetchLivePrice(ticker) {
   }
 }
 
-function normalizeEnvelopeStatus(raw) {
-  const s = String(raw || '').toLowerCase();
-  if (['completed', 'declined', 'voided', 'delivered', 'sent'].includes(s)) {
-    return s;
-  }
-  return s || null;
-}
 
 // DocuSign statuses on which a super-admin may record a fill. "Sent" is
 // included because the broker can fill before DocuSign reports the
@@ -674,16 +668,9 @@ router.get('/:id/refresh', requireExecutive, async (req, res, next) => {
       return res.status(404).json({ error: 'No envelope on this trade request' });
     }
     const env = await getEnvelope(tr.docusignEnvelopeId);
-    const normalized = normalizeEnvelopeStatus(env.status);
     const updated = await prisma.tradeRequest.update({
       where: { id },
-      data: {
-        docusignStatus: normalized || tr.docusignStatus,
-        docusignCompletedAt:
-          normalized === 'completed' && !tr.docusignCompletedAt
-            ? new Date()
-            : tr.docusignCompletedAt,
-      },
+      data: envelopeUpdate(tr, env),
     });
     res.json({
       envelopeId: env.envelopeId,
