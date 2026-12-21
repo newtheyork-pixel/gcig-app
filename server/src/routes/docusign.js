@@ -21,6 +21,7 @@ import {
   getKeyDiagnostics,
   bankApiCalls,
 } from '../services/docusign.js';
+import { envelopeUpdate, normalizeEnvelopeStatus } from '../services/docusignSync.js';
 
 const router = Router();
 
@@ -50,13 +51,6 @@ async function fetchLivePrice(ticker) {
 // the session. Connect uses lowercase verbs ("sent", "delivered", etc.);
 // the REST status field uses the same vocabulary. We keep the set tight so
 // downstream UI doesn't have to handle an open universe of values.
-function normalizeEnvelopeStatus(raw) {
-  const s = String(raw || '').toLowerCase();
-  if (['completed', 'declined', 'voided', 'delivered', 'sent'].includes(s)) {
-    return s;
-  }
-  return s || null;
-}
 
 // ── Routes ─────────────────────────────────────────────────────────────
 
@@ -246,7 +240,9 @@ router.post('/webhook', async (req, res, next) => {
     if (!envelopeId) {
       return res.status(400).json({ error: 'Missing envelopeId' });
     }
-    const normalized = normalizeEnvelopeStatus(status);
+    // The same rule the refresh routes and the hourly check use, so the
+    // signing time is DocuSign's own wherever it comes from.
+    const env = { status, completedDateTime: data?.envelopeSummary?.completedDateTime };
 
     // Envelope id could belong to either the legacy single-session flow
     // (VotingSession.docusign*) or the bundled TradeRequest flow. Try both
@@ -265,24 +261,14 @@ router.post('/webhook', async (req, res, next) => {
     }
 
     if (session) {
-      const completedAt =
-        normalized === 'completed' ? new Date() : session.docusignCompletedAt;
       await prisma.votingSession.update({
         where: { id: session.id },
-        data: {
-          docusignStatus: normalized || session.docusignStatus,
-          docusignCompletedAt: completedAt,
-        },
+        data: envelopeUpdate(session, env),
       });
     } else {
-      const completedAt =
-        normalized === 'completed' ? new Date() : tradeRequest.docusignCompletedAt;
       await prisma.tradeRequest.update({
         where: { id: tradeRequest.id },
-        data: {
-          docusignStatus: normalized || tradeRequest.docusignStatus,
-          docusignCompletedAt: completedAt,
-        },
+        data: envelopeUpdate(tradeRequest, env),
       });
     }
 
@@ -306,16 +292,9 @@ router.get(
         return res.status(404).json({ error: 'No envelope on this session' });
       }
       const env = await getEnvelope(session.docusignEnvelopeId);
-      const normalized = normalizeEnvelopeStatus(env.status);
       const updated = await prisma.votingSession.update({
         where: { id },
-        data: {
-          docusignStatus: normalized || session.docusignStatus,
-          docusignCompletedAt:
-            normalized === 'completed' && !session.docusignCompletedAt
-              ? new Date()
-              : session.docusignCompletedAt,
-        },
+        data: envelopeUpdate(session, env),
       });
       res.json({
         envelopeId: env.envelopeId,

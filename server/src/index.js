@@ -76,6 +76,7 @@ import cron from 'node-cron';
 import { checkBuyLevels, checkStaleValuations } from './services/buyLevelWatch.js';
 import { regenerate as regenerateDayInReview } from './services/dayInReview.js';
 import { scrapeAndStoreDailyRates } from './services/gsamRates.js';
+import { syncOpenEnvelopes } from './services/docusignSync.js';
 import { refreshUniverse as refreshPriceUniverse } from './services/priceHistory.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -126,7 +127,8 @@ app.use(
 // `verify` runs before JSON.parse and gets the raw bytes — the only safe
 // place to capture them, because once express.json() finishes the request
 // stream is already drained. Routes that need to validate an HMAC over the
-// exact bytes the client signed (currently /api/cpi/ingest) read req.rawBody.
+// exact bytes the client signed (/api/cpi, /api/sea and the DocuSign webhook)
+// read req.rawBody.
 app.use(
   express.json({
     // 1 MB is ample for every JSON route (file uploads use multipart, not this).
@@ -136,7 +138,13 @@ app.use(
       // Only the HMAC-verified ingest routes need the exact signed bytes —
       // capturing rawBody for every request wastes memory on the lone worker.
       const url = req.url || '';
-      if (url.startsWith('/api/cpi') || url.startsWith('/api/sea')) {
+      // The DocuSign webhook was missing from this list, so it answered
+      // "Missing body" to every call and a signed envelope stayed at "sent".
+      if (
+        url.startsWith('/api/cpi') ||
+        url.startsWith('/api/sea') ||
+        url.startsWith('/api/docusign/webhook')
+      ) {
         req.rawBody = buf;
       }
     },
@@ -349,6 +357,19 @@ cron.schedule('*/10 * * * *', () => {
   sweepAll().then((r) => {
     if (r?.added) console.log('reply sweep:', JSON.stringify(r));
   }).catch((e) => console.error('reply sweep failed:', e.message));
+});
+
+// Once an hour, ask DocuSign about every envelope the site still shows as
+// open. The webhook is the fast path; this is what keeps a missed call from
+// leaving a signed approval at "sent".
+cron.schedule('20 * * * *', () => {
+  syncOpenEnvelopes()
+    .then((r) => {
+      if (r.changed || r.failed) {
+        console.log(`[cron] docusign sync: ${r.checked} checked, ${r.changed} changed, ${r.failed} failed`);
+      }
+    })
+    .catch((err) => console.error('[cron] docusign sync failed:', err.message));
 });
 
 // Scheduled outreach, every five minutes. Not every minute: the whole
