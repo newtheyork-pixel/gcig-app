@@ -2,6 +2,7 @@ import { triageReply } from './replyTriage.js';
 import { PrismaClient } from '@prisma/client';
 import { gmailConfigured, inboundOnThread, classify } from './gmail.js';
 import { shouldClaimTwin } from './outreachTwin.js';
+import { recordedIds, alreadyRecorded } from './replySeen.js';
 
 const prisma = new PrismaClient();
 
@@ -78,6 +79,9 @@ export async function sweepAll() {
         if (/reconnect|refused the saved/i.test(err.message)) break;
         continue;
       }
+      // Inbound letters the ledger already holds are skipped below: a
+      // second read cannot change their row (replySeen.js).
+      const known = await recordedIds(prisma, msgs);
       for (const m of msgs) {
         // A letter sent straight from Gmail rather than from the terminal.
         //
@@ -134,6 +138,7 @@ export async function sweepAll() {
           } catch { /* matching is a convenience; the ledger row is the record */ }
           continue;
         }
+        if (alreadyRecorded(m, known)) continue;
         try {
           const kind = classify(m);
           // Read it once, as it lands, rather than on every page load.
