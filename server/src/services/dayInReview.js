@@ -4,6 +4,12 @@ import { getSheetPortfolio } from './sheetPortfolio.js';
 import { generateDayInReview } from './articleSummarizer.js';
 import { getNewsForTicker } from './news.js';
 import { getRecentFilingsForTickers } from './secFilings.js';
+import {
+  lastCompletedSession,
+  nyClock,
+  sessionMove,
+  snapshotDate,
+} from './snapshotCapture.js';
 
 // Day-in-Review service. Owns the cache, the ET review-day key, the
 // payload builder, and the LLM-call orchestration.
@@ -53,8 +59,10 @@ export function currentReviewDayET() {
 
 async function buildPayload() {
   const now = new Date();
+  // The session this brief is about: today from the 16:00 bell on a
+  // weekday, else the weekday before.
+  const session = lastCompletedSession(now, 16 * 60);
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  const threeDaysAgo = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000);
   const lookahead = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
 
   let liveTotals = null;
@@ -118,9 +126,13 @@ async function buildPayload() {
         orderBy: { closedAt: 'desc' },
         select: { ticker: true, title: true, closedAt: true, synthesis: true },
       }),
+      // The two latest saved closes up to the session in review. Not a
+      // window of days: rows exist for trading days only, so a Monday
+      // looks back to Friday.
       prisma.portfolioSnapshot.findMany({
-        where: { date: { gte: threeDaysAgo } },
-        orderBy: { date: 'asc' },
+        where: { date: { lte: snapshotDate(session) } },
+        orderBy: { date: 'desc' },
+        take: 2,
         select: { date: true, totalValue: true },
       }),
       prisma.articleRanking.findMany({
@@ -157,15 +169,19 @@ async function buildPayload() {
     }
   }
 
+  const move = sessionMove({
+    session,
+    today: nyClock(now).iso,
+    snapshots,
+    liveTotal: liveTotals?.totalValue,
+  });
   let portfolio = null;
-  if (snapshots.length >= 2) {
-    const end = snapshots[snapshots.length - 1];
-    const start = snapshots[snapshots.length - 2];
-    const delta = end.totalValue - start.totalValue;
-    const pct = start.totalValue > 0 ? (delta / start.totalValue) * 100 : 0;
+  if (move) {
+    const delta = move.end - move.start;
+    const pct = move.start > 0 ? (delta / move.start) * 100 : 0;
     portfolio = {
-      startValue: Number(start.totalValue.toFixed(0)),
-      endValue: Number(end.totalValue.toFixed(0)),
+      startValue: Number(move.start.toFixed(0)),
+      endValue: Number(move.end.toFixed(0)),
       dollarChange: Number(delta.toFixed(0)),
       percentChange: Number(pct.toFixed(2)),
     };

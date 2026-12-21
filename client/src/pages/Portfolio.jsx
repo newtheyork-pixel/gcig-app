@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { GOLD, NAVY } from '../theme';
-import { format, subDays, subMonths, subYears, startOfYear } from 'date-fns';
+import { format, subDays, subMonths, subYears, startOfYear, startOfDay, endOfDay } from 'date-fns';
 import {
   AreaChart,
   Area,
@@ -25,6 +25,7 @@ import ImportBookBanner from '../components/ImportBookBanner.jsx';
 import SnapshotReconcileButton from '../components/SnapshotReconcileButton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { adjustedReturn as fullyInvestedReturn } from '../utils/portfolioReturns.js';
+import { snapshotDay, dayKey } from '../utils/snapshotDay.js';
 
 // Operational ranks for the client-side PM+ gate. Mirrors server ROLE_RANK;
 // the server is still the source of truth (betas endpoint requires the role).
@@ -101,7 +102,9 @@ const INITIAL_CAPITAL = 100000;
 // return % reflects actual market movement, not money added.
 // Positive = money in, negative = money out.
 const CASH_FLOWS = [
-  { date: new Date('2026-01-29T12:00:00Z'), amount: 25000, label: 'Capital infusion' },
+  // A calendar day, like the snapshots it is compared with. The snapshot
+  // for 29 January already carries the money.
+  { date: snapshotDay('2026-01-29'), amount: 25000, label: 'Capital infusion' },
 ];
 
 // Everything we've put in: the starting $100k + every cash flow since.
@@ -323,16 +326,17 @@ export default function Portfolio() {
       const total = Number(s.totalValue.toFixed(2));
       const cash = s.cashValue != null ? Number(s.cashValue.toFixed(2)) : 0;
       return {
-        date: new Date(s.date),
+        // The snapshot's own calendar day (see utils/snapshotDay.js).
+        date: snapshotDay(s.date),
         value: total,
         cash,
         equity: Math.max(total - cash, 0),
       };
     });
     if (!livePoint) return rows;
-    const todayIso = livePoint.date.toISOString().slice(0, 10);
+    const todayKey = dayKey(livePoint.date);
     return [
-      ...rows.filter((r) => r.date.toISOString().slice(0, 10) !== todayIso),
+      ...rows.filter((r) => dayKey(r.date) !== todayKey),
       livePoint,
     ];
   }, [history, livePoint]);
@@ -387,7 +391,9 @@ export default function Portfolio() {
     if (range === 'YTD') cutoff = startOfYear(now);
     else {
       const r = RANGES.find((x) => x.key === range);
-      cutoff = r?.days ? subDays(now, r.days) : null;
+      // From the start of that day, so the range opens on the same close
+      // at any hour (snapshot days sit at noon).
+      cutoff = r?.days ? startOfDay(subDays(now, r.days)) : null;
     }
     return cutoff ? fullHistory.filter((d) => d.date >= cutoff) : fullHistory;
   }, [fullHistory, range]);
@@ -460,10 +466,10 @@ export default function Portfolio() {
     if (fullHistory.length < 2) return null;
     const today = fullHistory[fullHistory.length - 1];
     if (!today.live) return null;
-    const todayIso = today.date.toISOString().slice(0, 10);
+    const todayKey = dayKey(today.date);
     for (let i = fullHistory.length - 2; i >= 0; i--) {
       const snap = fullHistory[i];
-      if (snap.date.toISOString().slice(0, 10) === todayIso) continue;
+      if (dayKey(snap.date) === todayKey) continue;
       const day = snap.date.getDay();
       if (day === 0 || day === 6) continue;
       const diff = today.value - snap.value;
@@ -490,7 +496,7 @@ export default function Portfolio() {
       if (day === 0 || day === 6) continue;
       if (prev.equity <= 0) continue;
       const cfOnDay = CASH_FLOWS.filter(
-        (cf) => cf.date.toISOString().slice(0, 10) === curr.date.toISOString().slice(0, 10)
+        (cf) => dayKey(cf.date) === dayKey(curr.date)
       ).reduce((s, cf) => s + cf.amount, 0);
       const dollarChange = curr.value - cfOnDay - prev.value;
       dailyReturns.push(dollarChange / prev.equity);
@@ -1422,7 +1428,8 @@ function PortfolioHero({
   const weekPct = useMemo(() => {
     if (!history || history.length < 2 || totalValue == null) return null;
     const now = new Date();
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    // The close seven days back, whatever the hour now.
+    const weekAgo = endOfDay(subDays(now, 7));
     const from =
       [...history].reverse().find((h) => h.date <= weekAgo) || history[0];
     if (!from || from.value <= 0) return null;
