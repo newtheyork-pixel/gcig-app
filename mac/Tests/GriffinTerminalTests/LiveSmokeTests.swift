@@ -245,7 +245,21 @@ final class LiveSmokeTests: XCTestCase {
 
     func testResearchProjectFull() async throws {
         try requireToken()
-        _ = try await dec(ProjectFull.self, "/research/projects/1")
+        // Not a fixed number. This went on asking for project 1 after it
+        // was gone, so it failed with a 404 and checked nothing. Any
+        // project the caller can list will do: the point is that the
+        // full payload still decodes.
+        struct Row: Decodable { let id: Int }
+        struct Wrap: Decodable { let projects: [Row] }
+        let data = try await API.shared.get("/research/projects")
+        let rows: [Row]
+        if let list = try? await API.shared.decode([Row].self, from: data) {
+            rows = list
+        } else {
+            rows = try await API.shared.decode(Wrap.self, from: data).projects
+        }
+        let id = try XCTUnwrap(rows.first?.id, "no research project to open")
+        _ = try await dec(ProjectFull.self, "/research/projects/\(id)")
     }
 
     /// CHK's own project shape, which is a SECOND decodable over the same
