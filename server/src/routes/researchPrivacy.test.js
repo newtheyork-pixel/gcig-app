@@ -327,3 +327,14 @@ test('app: a request body cannot name a private project either', async () => {
   assert.equal((await call(PRESIDENT, 'POST', '/api/research/claims/1001/link', '{"questionId":91}')).status, 200);
   assert.equal(wrote.splice(0).length, 1);
 });
+
+test('drive: a save over a file already in the project is taken as PUT and as POST', async () => {
+  // The Mac app sends POST. With PUT alone there was no route for it, so
+  // the answer was 404 and the save never left the Mac. Sent without a
+  // file, both must reach the handler and be told so.
+  for (const method of ['PUT', 'POST']) {
+    const r = await call(PRESIDENT, method, '/api/research/artifacts/100/file');
+    assert.equal(r.status, 400, method);
+    assert.match(r.text, /No file uploaded/, method);
+  }
+});
