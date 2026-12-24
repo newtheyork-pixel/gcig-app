@@ -1,6 +1,7 @@
 import { OAuth2Client } from 'google-auth-library';
 import { randomUUID } from 'crypto';
 import { PrismaClient } from '@prisma/client';
+import { isSuperAdminEmail } from '../middleware/auth.js';
 
 const prisma = new PrismaClient();
 
@@ -297,6 +298,24 @@ export function mergeCc(standing, extra, selfAddress, toAddress) {
 }
 
 /**
+ * Everyone copied on one letter.
+ *
+ * The standing copy exists so two people can run a campaign. On work
+ * only the owner may see, it would hand the letter to somebody the app
+ * itself refuses, so there it goes to the owner's own addresses alone.
+ * That includes a standing address picked up from an older thread.
+ */
+export function ccFor({ from, to, extraCc, privateWork }) {
+  const standing = outreachCc(from);
+  if (!privateWork) return mergeCc(standing, extraCc, from, to);
+  const blocked = new Set(standing.filter((a) => !isSuperAdminEmail(a)).map((a) => a.toLowerCase()));
+  return mergeCc(standing, extraCc, from, to).filter((v) => {
+    const m = String(v).match(/<([^>]+)>/);
+    return !blocked.has((m ? m[1] : String(v)).trim().toLowerCase());
+  });
+}
+
+/**
  * One letter, in both dialects a mail client might read.
  *
  * This used to send bare text/plain and let every client invent its own
@@ -400,7 +419,10 @@ function mime({ to, cc, from, subject, body, inReplyTo, references }) {
  * consent screen is a mistake nobody would notice until a reply arrived
  * somewhere unexpected.
  */
-export async function sendAs(userId, { to, subject, body, threadId, inReplyTo, expectAddress, fromName, extraCc }) {
+export async function sendAs(userId, { to, subject, body, threadId, inReplyTo, expectAddress, fromName, extraCc, privateWork }) {
+  // Asked for, never assumed: a caller that forgets would copy a private
+  // letter to the club, and nothing afterwards could take it back.
+  if (typeof privateWork !== 'boolean') throw new Error('sendAs needs to know whether this is private work');
   const { c, acct } = await clientFor(userId);
   if (expectAddress && acct.address.toLowerCase() !== String(expectAddress).toLowerCase()) {
     throw new Error(`Connected mailbox is ${acct.address}, not ${expectAddress}. Reconnect Gmail.`);
@@ -408,7 +430,7 @@ export async function sendAs(userId, { to, subject, body, threadId, inReplyTo, e
   const sent = await call(c, '/messages/send', {
     method: 'POST',
     body: {
-      raw: mime({ to, cc: mergeCc(outreachCc(acct.address), extraCc, acct.address, to),
+      raw: mime({ to, cc: ccFor({ from: acct.address, to, extraCc, privateWork }),
                   from: displayFrom(fromName, acct.address), subject, body,
                   inReplyTo, references: inReplyTo }),
       ...(threadId ? { threadId } : {}),

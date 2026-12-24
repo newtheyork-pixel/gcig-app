@@ -10,6 +10,7 @@ import {
 } from '../services/email.js';
 import { downloadBuffer } from '../services/oneDriveStorage.js';
 import { assertSafeHttpUrl } from '../services/validateUrl.js';
+import { mayAttach } from '../services/researchVisibility.js';
 import {
   weekdayKeyFor,
   isValidSlot,
@@ -152,6 +153,10 @@ router.post('/', canRequest, async (req, res) => {
     } catch (err) {
       return res.status(err.status || 400).json({ error: err.message });
     }
+  }
+
+  if (deckRef && !(await mayAttach(prisma, req.user, deckRef))) {
+    return res.status(400).json({ error: 'That file cannot be attached. Upload it again.' });
   }
 
   // Resolve the PM for the chosen industry by snapshotting the leader at

@@ -28,6 +28,15 @@ import {
   stripSegLabels,
   claimCarriesSegLabel,
 } from '../services/segLabel.js';
+import {
+  hidePrivateRecords,
+  isPrivateTarget,
+  visibleArtifacts,
+  visibleInterviews,
+  visibleProjects,
+  visibleSourceWhere,
+  visibleSources,
+} from '../services/researchVisibility.js';
 
 // Field research — sources, interviews, and the claim ledger.
 //
@@ -65,6 +74,10 @@ router.use((req, res, next) => {
   if (!ok) return res.status(403).json({ error: 'Your account does not have access to this.' });
   next();
 });
+
+// Every route below that names a record by number, whatever it does with
+// it, and the call routes mounted after this router.
+router.use(hidePrivateRecords(prisma));
 
 // Field research is a PM-and-above activity — the same bar that governs
 // pitching and editing reports.
@@ -104,7 +117,6 @@ const SOURCE_PUBLIC = {
   role: true,
   employer: true,
   relationship: true,
-  tickers: true,
 };
 
 // ── Projects ─────────────────────────────────────────────────────────
@@ -488,6 +500,7 @@ router.post('/messages/:id/reply', canResearch, async (req, res) => {
         inReplyTo: msg.rfcMessageId || undefined,
         fromName: req.user?.name,
         extraCc,
+        privateWork: await isPrivateTarget(prisma, draft.targetId),
       });
     } catch (err) {
       return res.status(502).json({ draftId: draft.id, error: `Gmail refused it: ${err.message}` });
@@ -588,7 +601,9 @@ router.post('/compose', canResearch, async (req, res) => {
     return res.status(403).json({ error: 'Sending mail from the terminal is limited to named senders.' });
   }
   try {
-    const target = await prisma.researchTarget.findUnique({ where: { id: targetId } });
+    const target = await prisma.researchTarget.findFirst({
+      where: { id: targetId, project: visibleProjects(req.user) },
+    });
     if (!target) return res.status(404).json({ error: 'No such contact' });
     const to = (target.email || '').trim();
     if (!to || !/^[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}$/.test(to)) {
@@ -616,7 +631,10 @@ router.post('/compose', canResearch, async (req, res) => {
     const body = renderSignature(screened.body, req.user);
     let sent;
     try {
-      sent = await sendAs(req.user.id, { to, subject, body, fromName: req.user?.name });
+      sent = await sendAs(req.user.id, {
+        to, subject, body, fromName: req.user?.name,
+        privateWork: await isPrivateTarget(prisma, targetId),
+      });
     } catch (err) {
       return res.status(502).json({ draftId: draft.id, error: `Gmail refused it: ${err.message}` });
     }
@@ -719,7 +737,7 @@ router.get('/projects/manifest', async (req, res) => {
         // A guest's manifest lists only the tickers they may open.
         where: req.user?.isGuest
           ? { ownerOnly: false, ticker: { in: GUEST_RESEARCH_TICKERS } }
-          : undefined,
+          : visibleProjects(req.user),
         select: { id: true, name: true, ticker: true, brief: true, aims: true, folder: true, updatedAt: true },
       }),
       prisma.researchArtifact.groupBy({
@@ -1337,7 +1355,7 @@ router.get('/artifacts/trashed', canResearch, async (req, res) => {
     const rows = await prisma.researchArtifact.findMany({
       where: {
         trashedAt: { not: null },
-        ...(isSuperAdminEmail(req.user?.email) ? {} : { ownerOnly: false }),
+        ...visibleArtifacts(req.user),
       },
       orderBy: { trashedAt: 'desc' },
       take: 200,
@@ -1377,6 +1395,14 @@ router.delete('/projects/:id', canResearch, async (req, res) => {
   const may = canPurge(req.user);
   if (!may.ok) return res.status(403).json({ error: may.reason });
   try {
+    // Interviews outlive the project, and one with no project is open to
+    // every member. Deleting a private project would publish them.
+    const orphaned = await prisma.interview.count({ where: { projectId: id, project: { ownerOnly: true } } });
+    if (orphaned > 0) {
+      return res.status(409).json({
+        error: `This private project holds ${orphaned} interview(s). Deleting it would show them to every member, so it was not deleted.`,
+      });
+    }
     await prisma.researchProject.delete({ where: { id } });
     res.json({ ok: true });
   } catch (err) {
@@ -1547,6 +1573,13 @@ router.delete('/questions/:id', canResearch, async (req, res) => {
   }
 });
 
+/** The question, if it exists and this person may know that it does. */
+function questionFor(user, id) {
+  return prisma.researchQuestion.findFirst({
+    where: { id, project: visibleProjects(user) }, select: { id: true },
+  });
+}
+
 // Link a claim to the question it bears on. This is the join that makes
 // coverage mean anything, and it is a human judgement — the extractor
 // knows what was said, not what we were trying to learn.
@@ -1555,6 +1588,9 @@ router.post('/claims/:id/link', canResearch, async (req, res) => {
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Bad id' });
   const questionId = req.body?.questionId === null ? null : Number(req.body?.questionId);
   try {
+    if (Number.isInteger(questionId) && !(await questionFor(req.user, questionId))) {
+      return res.status(400).json({ error: 'No such question' });
+    }
     const claim = await prisma.researchClaim.update({
       where: { id },
       data: { questionId: Number.isInteger(questionId) ? questionId : null },
@@ -1712,6 +1748,16 @@ router.get('/targets/:id', canResearch, async (req, res) => {
   }
 });
 
+/**
+ * The contact, if this person may know of it. Naming one in a request
+ * puts it on work they can read, so a private one has to look missing.
+ */
+async function sourceFor(user, id) {
+  if (!Number.isInteger(id)) return null;
+  const { where } = await visibleSourceWhere(prisma, user);
+  return prisma.researchSource.findFirst({ where: { id, ...where } });
+}
+
 router.patch('/targets/:id', canResearch, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Bad id' });
@@ -1805,6 +1851,9 @@ router.patch('/targets/:id', canResearch, async (req, res) => {
     }
   }
   try {
+    if (data.sourceId != null && !(await sourceFor(req.user, data.sourceId))) {
+      return res.status(400).json({ error: 'No such source' });
+    }
     res.json(await prisma.researchTarget.update({ where: { id }, data }));
   } catch (err) {
     console.error('research/target update failed:', err.message);
@@ -2580,7 +2629,10 @@ router.post('/projects/:id/send-all', canResearch, async (req, res) => {
         // Same threading as the single deliver route. A chase in a batch is
         // still a chase, and this path used to send it as a fresh letter.
         const thread = await threadContextFor(draft, req.user.id);
-        out = await sendAs(req.user.id, { to, subject: fresh.subject, body, fromName: req.user?.name, ...thread });
+        out = await sendAs(req.user.id, {
+          to, subject: fresh.subject, body, fromName: req.user?.name, ...thread,
+          privateWork: await isPrivateTarget(prisma, draft.targetId),
+        });
       } catch (err) {
         failed.push({ draftId: draft.id, name: draft.target?.name, error: err.message });
         // A refused credential will refuse every remaining send, so stop
@@ -2687,6 +2739,7 @@ router.post('/drafts/:id/deliver', canResearch, async (req, res) => {
         // so outreach signed "Thomas Seirer" arrives from "tcs".
         fromName: req.user?.name,
         ...thread,
+        privateWork: await isPrivateTarget(prisma, d.targetId),
       });
     } catch (err) {
       return res.status(502).json({ error: `Gmail refused it: ${err.message}` });
@@ -3042,6 +3095,9 @@ router.post('/visits/:id/observations', canResearch, async (req, res) => {
   if (!Number.isInteger(visitId)) return res.status(400).json({ error: 'Bad id' });
   if (!text) return res.status(400).json({ error: 'text is required' });
   try {
+    if (questionId && Number.isInteger(Number(questionId)) && !(await questionFor(req.user, Number(questionId)))) {
+      return res.status(400).json({ error: 'No such question' });
+    }
     const o = await prisma.siteObservation.create({
       data: {
         visitId,
@@ -3076,12 +3132,7 @@ router.get('/sources', async (req, res) => {
     const ticker = req.query.ticker
       ? String(req.query.ticker).toUpperCase()
       : null;
-    const sources = await prisma.researchSource.findMany({
-      where: ticker ? { tickers: { has: ticker } } : undefined,
-      orderBy: { createdAt: 'desc' },
-      include: { _count: { select: { interviews: true } } },
-    });
-    res.json(sources);
+    res.json(await visibleSources(prisma, req.user, ticker));
   } catch (err) {
     console.error('research/sources failed:', err.message);
     res.status(500).json({ error: 'Could not load sources' });
@@ -3133,6 +3184,7 @@ router.get('/interviews', async (req, res) => {
       where: {
         ...(ticker ? { ticker } : {}),
         ...(Number.isInteger(projectId) ? { projectId } : {}),
+        ...visibleInterviews(req.user),
       },
       orderBy: { conductedAt: 'desc' },
       include: {
@@ -3176,8 +3228,15 @@ router.post('/interviews', canResearch, async (req, res) => {
     return res.status(400).json({ error: 'sourceId and title are required' });
   }
   try {
-    const source = await prisma.researchSource.findUnique({ where: { id: Number(sourceId) } });
+    const source = await sourceFor(req.user, Number(sourceId));
     if (!source) return res.status(400).json({ error: 'No such source' });
+    if (projectId != null && projectId !== '' && Number.isInteger(Number(projectId))) {
+      const project = await prisma.researchProject.findFirst({
+        where: { id: Number(projectId), ...visibleProjects(req.user) },
+        select: { id: true },
+      });
+      if (!project) return res.status(400).json({ error: 'No such project' });
+    }
 
     // A current employee is the high-risk case by default. The creator
     // can raise this but the floor is set here rather than trusted to
@@ -3786,7 +3845,7 @@ router.get('/claims', async (req, res) => {
     const claims = await prisma.researchClaim.findMany({
       where: {
         ...(ticker ? { ticker } : {}),
-        interview: CITABLE,
+        interview: { ...CITABLE, ...visibleInterviews(req.user) },
       },
       orderBy: [{ topic: 'asc' }, { startMs: 'asc' }],
       include: {
@@ -3884,7 +3943,7 @@ router.post('/interviews/:id/review', canResearch, async (req, res) => {
 // Everything needing a compliance decision, across every project.
 // Compliance that you have to remember to go looking for is compliance
 // that gets skipped.
-router.get('/compliance', async (_req, res) => {
+router.get('/compliance', async (req, res) => {
   try {
     const interviews = await prisma.interview.findMany({
       where: {
@@ -3894,6 +3953,7 @@ router.get('/compliance', async (_req, res) => {
           { consentObtained: false },
           { screenedAt: null },
         ],
+        AND: [visibleInterviews(req.user)],
         reviewedAt: null,
       },
       orderBy: [{ quarantined: 'desc' }, { conductedAt: 'desc' }],
@@ -3903,7 +3963,7 @@ router.get('/compliance', async (_req, res) => {
         reviewedBy: { select: { id: true, name: true } },
       },
     });
-    const total = await prisma.interview.count();
+    const total = await prisma.interview.count({ where: visibleInterviews(req.user) });
     const shown = interviews.filter((i) =>
       !projectCarriesSegLabel(i.project)
       && !mentionsSegLabel(i.title)

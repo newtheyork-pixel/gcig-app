@@ -1,5 +1,6 @@
 import prisma from '../db.js';
 import { projectCarriesSegLabel } from './segLabel.js';
+import { allowedReaders } from './researchVisibility.js';
 import { resolveQuotes } from './portfolioQuotes.js';
 import { sendBuyLevelEmail } from './email.js';
 
@@ -36,7 +37,7 @@ export async function checkBuyLevels(deps = {}) {
 
   const watched = await prisma.researchValuation.findMany({
     where: { buyBelow: { not: null }, ticker: { not: null } },
-    include: { project: { select: { id: true, name: true, brief: true, aims: true, folder: true, status: true } } },
+    include: { project: { select: { id: true, name: true, brief: true, aims: true, folder: true, status: true, ownerOnly: true } } },
   });
   if (watched.length === 0) {
     return { checked: 0, crossed: 0, cleared: 0, unpriced: 0, alerts: [] };
@@ -96,7 +97,7 @@ export async function checkBuyLevels(deps = {}) {
       // that fails leaves the row flagged as told-about and the crossing
       // is never mentioned again — the one event the whole watch exists
       // to catch, lost to a transient SMTP error.
-      const to = (v.watchers || []).filter((e) => /@/.test(e));
+      const to = allowedReaders(v.watchers, v.project);
       let notified = false;
       if (to.length) {
         try {
@@ -148,12 +149,12 @@ export async function checkStaleValuations() {
       reviewAlertedAt: null,
       project: { status: { not: 'Closed' } },
     },
-    include: { project: { select: { id: true, name: true, brief: true, aims: true, folder: true, status: true } } },
+    include: { project: { select: { id: true, name: true, brief: true, aims: true, folder: true, status: true, ownerOnly: true } } },
   });
   let notified = 0;
   for (const v of stale) {
     if (projectCarriesSegLabel(v.project)) continue;
-    const to = (v.watchers || []).filter((e) => /@/.test(e));
+    const to = allowedReaders(v.watchers, v.project);
     let sent = false;
     if (to.length) {
       try {

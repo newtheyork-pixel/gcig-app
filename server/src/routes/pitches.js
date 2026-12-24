@@ -5,6 +5,7 @@ import { sendPitchAssignmentEmail, primaryClientOrigin } from '../services/email
 import { assertSafeHttpUrl } from '../services/validateUrl.js';
 import { getSheetPortfolio } from '../services/sheetPortfolio.js';
 import { mentionsSegLabel } from '../services/segLabel.js';
+import { mayAttach } from '../services/researchVisibility.js';
 
 const canEditPitches = requireRole('PortfolioManager');
 
@@ -595,6 +596,9 @@ router.post('/', canEditPitches, async (req, res, next) => {
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
+  if (slideshowUrl && !(await mayAttach(prisma, req.user, slideshowUrl))) {
+    return res.status(400).json({ error: 'That file cannot be attached. Upload it again.' });
+  }
   const ids = Array.isArray(presenterIds) ? presenterIds.map(Number).filter(Boolean) : [];
 
   const pitch = await prisma.pitch.create({
@@ -665,6 +669,10 @@ router.put('/:id', canEditPitches, async (req, res) => {
     } catch (err) {
       return res.status(err.status || 500).json({ error: err.message });
     }
+  }
+
+  if (slideshowUrl && !(await mayAttach(prisma, req.user, slideshowUrl))) {
+    return res.status(400).json({ error: 'That file cannot be attached. Upload it again.' });
   }
 
   // Portfolio Managers can only edit pitches that belong to their own pod,
