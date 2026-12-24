@@ -71,7 +71,7 @@ enum Registry {
               help: "What the club pays for, and the shared logins. Credentials live on the server, never in the app.",
               width: 780, height: 460, native: true),
         .init(id: "WL", aliases: ["WATCH"], label: "Watchlist",
-              help: "Names worth following: what we hold, what Select Equity disclosed, and anything typed in.",
+              help: "Names worth following: what we hold, names from public filings, and anything typed in.",
               width: 1020, height: 620, native: true),
         .init(id: "WEB", aliases: ["BRWS"], label: "Reader",
               help: "Read a story in the terminal. Opened for you when you click a headline.",
