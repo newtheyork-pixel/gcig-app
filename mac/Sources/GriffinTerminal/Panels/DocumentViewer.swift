@@ -43,6 +43,10 @@ struct DocumentViewer: View {
         /// spreadsheet that has stopped behaving like one.
         let converted: Bool
         let kind: Kind
+        /// Parsed once, when the bytes arrive. Parsing in `body` made a
+        /// new document on every redraw, and the page view took each one
+        /// for a new file and jumped back to the top.
+        let pdf: PDFDocument?
         enum Kind { case pdf, image, text }
     }
 
@@ -62,7 +66,10 @@ struct DocumentViewer: View {
             Divider().overlay(Term.border)
             content
         }
-        .task { await load() }
+        // Keyed on the file, not run once. Every save from the drive puts
+        // a new stored file behind the same document, and the view has to
+        // follow it without being closed and opened again.
+        .task(id: itemId) { await load() }
     }
 
     private var header: some View {
@@ -111,7 +118,7 @@ struct DocumentViewer: View {
         case .loaded(let p):
             switch p.kind {
             case .pdf:
-                if let doc = PDFDocument(data: p.data) {
+                if let doc = p.pdf {
                     PDFViewer(document: doc)
                 } else {
                     PanelMessage(text: "Those bytes did not parse as a PDF.")
@@ -138,39 +145,58 @@ struct DocumentViewer: View {
     }
 
     private func load() async {
-        state = .loading
+        // A newer save of the file already on screen: the old pages stay
+        // up until the new ones arrive, so the view does not blink to
+        // "Fetching" every time somebody saves.
+        var refreshing = false
+        if case .loaded = state { refreshing = true }
+        if !refreshing { state = .loading }
+        var result = await fetch()
+        // Asked for seconds after the upload, in case the rendering is
+        // not ready that soon: one more try before saying it failed.
+        if refreshing, case .failed = result, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(3))
+            if Task.isCancelled { return }
+            result = await fetch()
+        }
+        // A load that was overtaken by a newer save must not land on top
+        // of it.
+        if Task.isCancelled { return }
+        state = result
+    }
+
+    private func fetch() async -> Loadable<Payload> {
         do {
             let meta = try await API.shared.get("/files/\(escaped(itemId))/preview")
             let ref = try await API.shared.decode(PreviewRef.self, from: meta)
             guard let url = URL(string: ref.url) else {
-                state = .failed("The server sent a preview link that is not a URL.")
-                return
+                return .failed("The server sent a preview link that is not a URL.")
             }
             // The signed link carries its own short-lived token in the
             // query, so this request deliberately does NOT send the
             // session bearer.
             let (data, resp) = try await URLSession.shared.data(from: url)
             if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-                state = .failed(http.statusCode == 403
+                return .failed(http.statusCode == 403
                     ? "That preview link expired. Open the file again."
                     : "The file stream returned \(http.statusCode).")
-                return
             }
             let name = ref.filename ?? title
-            state = .loaded(Payload(data: data,
-                                    filename: ref.filename,
-                                    converted: ref.converted ?? false,
-                                    kind: kind(for: name, converted: ref.converted ?? false)))
+            let k = kind(for: name, converted: ref.converted ?? false)
+            return .loaded(Payload(data: data,
+                                   filename: ref.filename,
+                                   converted: ref.converted ?? false,
+                                   kind: k,
+                                   pdf: k == .pdf ? PDFDocument(data: data) : nil))
         } catch let e as API.Failure {
             if case .http(415, let msg) = e {
-                state = .failed(msg.isEmpty
+                return .failed(msg.isEmpty
                     ? "This type has no inline preview."
                     : msg)
-            } else {
-                state = .failed(e.localizedDescription)
             }
+            return .failed(e.localizedDescription)
         } catch {
-            state = .failed(error.localizedDescription)
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -238,7 +264,20 @@ private struct PDFViewer: NSViewRepresentable {
     }
 
     func updateNSView(_ v: PDFView, context: Context) {
-        if v.document !== document { v.document = document }
+        guard v.document !== document else { return }
+        // A newer save of the same file. Stay where the reader was,
+        // rather than jumping back to the top of page one.
+        let place = v.currentDestination
+        var index: Int?
+        if let page = place?.page, let old = v.document {
+            let i = old.index(for: page)
+            if i != NSNotFound { index = i }
+        }
+        v.document = document
+        if let i = index, i < document.pageCount, let page = document.page(at: i), let at = place?.point {
+            v.layoutDocumentView()
+            v.go(to: PDFDestination(page: page, at: at))
+        }
     }
 }
 
@@ -249,6 +288,13 @@ extension DocumentViewer {
         guard let r = fileRef, r.hasPrefix("onedrive:") else { return nil }
         let id = String(r.dropFirst("onedrive:".count))
         return id.isEmpty ? nil : id
+    }
+
+    /// The stored file an open document should be showing NOW: the one
+    /// its artifact points at today, or the one it was opened with when
+    /// the artifact is gone or holds no file.
+    static func followed(opened: String, fileRef: String?) -> String {
+        itemId(from: fileRef) ?? opened
     }
 }
 

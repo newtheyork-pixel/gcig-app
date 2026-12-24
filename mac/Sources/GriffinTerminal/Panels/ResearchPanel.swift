@@ -1260,7 +1260,15 @@ private struct ProjectDetail: View {
     @State private var readerArtifactID: Int?
     /// A stored file being read in place. Identifiable so the viewer can
     /// be driven from one piece of state rather than two half-set ones.
-    struct OpenFile: Identifiable { let itemId: String; let title: String; var id: String { itemId } }
+    ///
+    /// `artifactId` is what keeps it current. Every save from the drive
+    /// puts a new stored file behind the same artifact, so a viewer that
+    /// only knew the file it was opened with went on showing the old
+    /// version however often the project was refreshed.
+    struct OpenFile: Identifiable {
+        let itemId: String; let title: String; var artifactId: Int? = nil
+        var id: String { itemId }
+    }
     @State private var openFile: OpenFile?
     @State private var readerInterviewID: Int?
     @State private var query = ""
@@ -1292,7 +1300,11 @@ private struct ProjectDetail: View {
 
             PanelState(state: state, retry: { Task { await load(initial: true) } }) { p in
                 if let f = openFile {
-                    DocumentViewer(itemId: f.itemId, title: f.title, onBack: { openFile = nil })
+                    DocumentViewer(
+                        itemId: DocumentViewer.followed(
+                            opened: f.itemId,
+                            fileRef: (p.artifacts ?? []).first(where: { $0.id == f.artifactId })?.fileRef),
+                        title: f.title, onBack: { openFile = nil })
                 } else if let a = (p.artifacts ?? []).first(where: { $0.id == readerArtifactID }) {
                     ArtifactReader(artifact: a, onBack: { readerArtifactID = nil })
                 } else if let iv = (p.interviews ?? []).first(where: { $0.id == readerInterviewID }) {
@@ -1348,6 +1360,8 @@ private struct ProjectDetail: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { statusLine }
         .task { await load(initial: true) }
+        // Nobody should have to press Refresh to see a save.
+        .task(id: projectId) { await watchForChanges() }
         .onAppear { publishTabs() }
         // Re-published when the pane takes focus, because the map is
         // global and the last panel to publish owns the digits. Without
@@ -1503,7 +1517,12 @@ private struct ProjectDetail: View {
         case .files:
             FilesTab(p: p, busy: $busy, run: run,
                      onOpenArtifact: { readerArtifactID = $0 },
-                     onOpenFile: { id, title in openFile = OpenFile(itemId: id, title: title) })
+                     onOpenFile: { id, title in
+                         let a = (p.artifacts ?? []).first {
+                             $0.title == title && DocumentViewer.itemId(from: $0.fileRef) == id
+                         }
+                         openFile = OpenFile(itemId: id, title: title, artifactId: a?.id)
+                     })
         case .valuation:
             ValuationTab(p: p)
         case .questions:
@@ -1527,6 +1546,28 @@ private struct ProjectDetail: View {
     // three fetch states stay distinct: initial failures fail the
     // panel, refresh failures land in the error line above content the
     // reader can still see.
+    /// Ask the cheap question every few seconds, and fetch the project
+    /// only when the answer is yes. The manifest is one small row per
+    /// project (count of files and the time of the newest change), the
+    /// same one the drive polls; the project itself is hundreds of
+    /// kilobytes and is not worth asking for on a timer.
+    private func watchForChanges() async {
+        struct Row: Decodable { let id: Int; let artifacts: Int?; let stamp: String? }
+        var last: String?
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(4))
+            if Task.isCancelled { return }
+            // An action in flight reloads the project itself when it ends.
+            if busy { continue }
+            guard let data = try? await API.shared.get("/research/projects/manifest"),
+                  let rows = try? await API.shared.decode([Row].self, from: data),
+                  let me = rows.first(where: { $0.id == projectId }) else { continue }
+            let now = "\(me.artifacts ?? -1)@\(me.stamp ?? "")"
+            if let last, last != now { await load(initial: false) }
+            last = now
+        }
+    }
+
     private func load(initial: Bool) async {
         if initial { state = .loading }
         do {
