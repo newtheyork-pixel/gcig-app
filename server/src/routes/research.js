@@ -1230,8 +1230,12 @@ router.patch('/artifacts/:id', canResearch, async (req, res) => {
 // deleted. A file somebody edited is the last thing to destroy on the
 // strength of an upload that might itself be a mistake, and orphaned
 // items cost storage rather than work.
-router.put(
-  '/artifacts/:id/file',
+//
+// Taken as PUT and as POST. The Mac app has sent POST since the drive
+// was written, and with PUT alone the route was not there for it: a new
+// file went up, and every later save of that file got a 404 and stayed
+// on the Mac. Taking both fixes the copies already installed.
+const replaceArtifactFile = [
   canResearch,
   upload.single('file'),
   async (req, res) => {
@@ -1269,8 +1273,10 @@ router.put(
       console.error('research/artifact replace failed:', err.message);
       res.status(500).json({ error: 'Could not replace the file' });
     }
-  }
-);
+  },
+];
+router.put('/artifacts/:id/file', ...replaceArtifactFile);
+router.post('/artifacts/:id/file', ...replaceArtifactFile);
 
 /**
  * Trash an artifact, reversibly.
