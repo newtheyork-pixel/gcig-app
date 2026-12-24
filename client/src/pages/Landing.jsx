@@ -14,8 +14,7 @@ import nasdaqGroup from '../brand/plates/nasdaq-marketsite.webp';
 import fieldVisitJpmorgan from '../brand/plates/field-visit.webp';
 import fieldVisitPerman from '../brand/plates/field-visit-2.webp';
 
-// Public landing for The Griffin Fund. Modeled on Select Equity Group's
-// website: text-forward, institutional, restrained palette (white page, navy
+// Public landing for The Griffin Fund. Text-forward, institutional, restrained palette (white page, navy
 // type, gold rules), serif display type. No recruitment — the page exists so
 // parents, alumni, and the school community can read about the fund, and so
 // members have a front door to the login.

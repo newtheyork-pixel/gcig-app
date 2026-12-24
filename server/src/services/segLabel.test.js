@@ -27,7 +27,6 @@ test('the historical-file titles match, and ordinary words do not', () => {
     'Segment operates plants nearby',
     'SEGMENT',
     'seg13f',
-    'Select Equity',
     'preSEG',
     'Lindt & Sprüngli — 2026 field study',
     'Costco membership fee',

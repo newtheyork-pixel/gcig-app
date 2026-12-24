@@ -1,7 +1,7 @@
 # Griffin Fund meeting server
 
-Self-hosted Jitsi at `meet.thegriffinfund.org`, branded in Select Equity
-Group's colours, with rooms created and authorised by the Griffin API so
+Self-hosted Jitsi at `meet.thegriffinfund.org`, in the club's
+colours, with rooms created and authorised by the Griffin API so
 only members can open one.
 
 Nothing here talks to a third party. There is no per-minute cost and no
@@ -17,16 +17,13 @@ decision or a password that is not mine to supply.
 |---|---|
 | Jitsi stack, four containers | running, stable, zero restarts |
 | Bridge registered with the focus component | yes |
-| SEG theme, 241 tokens | serving, verified live |
+| Club theme, 241 tokens | serving, verified live |
 | Brand marks and favicon | serving, verified as real PNG bytes |
 | Room auth via Griffin-minted JWT | configured, untested end to end |
 | Reachable from the LAN | yes, 12 of 12 probes over 3 minutes |
 | Reachable from the internet | not yet, needs one router forward |
 
 ## The palette
-
-Sampled from selectequity.com rather than eyeballed. Their CSS and the
-rendered page agree.
 
 | Role | Value |
 |---|---|
@@ -36,7 +33,7 @@ rendered page agree.
 | Cream paper | `#f4f2ec` |
 | Ink | `#3e3e3e` |
 
-SEG's own site is blue type on cream. That is what the welcome and
+The theme is blue type on cream. That is what the welcome and
 prejoin screens use. It is the wrong choice behind live video, where a
 light interface washes out every face and tires the eye over an hour, so
 the in-call chrome is a deep navy mixed at the same hue and the blue
