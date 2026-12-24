@@ -2,6 +2,7 @@ import { Router } from 'express';
 import prisma from '../db.js';
 import { verifyJwt, requireExecutive } from '../middleware/auth.js';
 import { mentionsSegLabel } from '../services/segLabel.js';
+import { mayAttach } from '../services/researchVisibility.js';
 import { auditReq } from '../services/audit.js';
 
 const router = Router();
@@ -89,6 +90,9 @@ router.post('/', requireExecutive, async (req, res) => {
   if (mentionsSegLabel(title) || mentionsSegLabel(location) || mentionsSegLabel(description)) {
     return res.status(400).json({ error: 'That name cannot be shown on the site.' });
   }
+  if (slideshowUrl && !(await mayAttach(prisma, req.user, slideshowUrl))) {
+    return res.status(400).json({ error: 'That file cannot be attached. Upload it again.' });
+  }
   const event = await prisma.event.create({
     data: {
       title,
@@ -135,6 +139,9 @@ router.put('/:id', requireExecutive, async (req, res) => {
   if (slideshowUrl !== undefined) data.slideshowUrl = slideshowUrl || null;
   if (['title', 'location', 'description'].some((k) => mentionsSegLabel(data[k]))) {
     return res.status(400).json({ error: 'That name cannot be shown on the site.' });
+  }
+  if (slideshowUrl && !(await mayAttach(prisma, req.user, slideshowUrl))) {
+    return res.status(400).json({ error: 'That file cannot be attached. Upload it again.' });
   }
   const event = await prisma.event.update({ where: { id }, data });
   if (eventShowsLabel(event)) return res.status(404).json({ error: 'Not found' });

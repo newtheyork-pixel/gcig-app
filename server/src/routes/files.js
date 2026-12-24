@@ -22,6 +22,10 @@ import {
   getCachedSummary,
 } from '../services/fileSummarizer.js';
 import { signFileToken, verifyFileToken } from '../services/signedFileUrl.js';
+import { refusePrivateFiles, rememberUpload } from '../services/researchVisibility.js';
+import prisma from '../db.js';
+
+const notPrivate = refusePrivateFiles(prisma);
 
 // File-storage endpoints. Backed by OneDrive via Microsoft Graph.
 // The OAuth callback (`/oauth/callback`) intentionally sits OUTSIDE
@@ -198,6 +202,7 @@ router.post(
         filename: req.file.originalname,
         contentType: req.file.mimetype,
       });
+      rememberUpload(req.user, item.id);
       // Fire-and-forget background summarization. The upload response
       // shouldn't wait 20+ seconds for the LLM — instead we let the
       // user finish filling the form while the summary gets ready.
@@ -263,7 +268,7 @@ router.get('/browse', verifyJwt, requireSuperAdmin, async (req, res) => {
   }
 });
 
-router.get('/:itemId/summary', verifyJwt, async (req, res) => {
+router.get('/:itemId/summary', verifyJwt, notPrivate, async (req, res) => {
   try {
     const row = await getCachedSummary(req.params.itemId);
     if (!row) return res.status(404).json({ error: 'No summary yet' });
@@ -278,7 +283,7 @@ router.get('/:itemId/summary', verifyJwt, async (req, res) => {
 // that cached row. Regeneration is intentionally not exposed: the
 // file is immutable once uploaded, so the summary should be too.
 // Upload another file if you need a different summary.
-router.post('/:itemId/summarize', verifyJwt, summarizeLimiter, async (req, res) => {
+router.post('/:itemId/summarize', verifyJwt, notPrivate, summarizeLimiter, async (req, res) => {
   try {
     const row = await summarizeFile(req.params.itemId);
     res.json(row);
@@ -305,7 +310,7 @@ router.post('/:itemId/summarize', verifyJwt, summarizeLimiter, async (req, res) 
 //
 // Unsupported types are rejected here rather than at stream time so the
 // modal can show "download instead" without first opening a dead frame.
-router.get('/:itemId/preview', verifyJwt, async (req, res) => {
+router.get('/:itemId/preview', verifyJwt, notPrivate, async (req, res) => {
   const { itemId } = req.params;
   if (!itemId) return res.status(400).json({ error: 'Bad item id' });
   try {
@@ -406,7 +411,7 @@ router.get('/:itemId/inline', async (req, res) => {
 });
 
 // Metadata — filename + size, for rendering file chips in the UI.
-router.get('/:itemId/info', verifyJwt, async (req, res) => {
+router.get('/:itemId/info', verifyJwt, notPrivate, async (req, res) => {
   try {
     const m = await getMetadata(req.params.itemId);
     res.json({ id: m.id, name: m.name, size: m.size, webUrl: m.webUrl });
@@ -455,6 +460,6 @@ export async function downloadHandler(req, res, deps = {}) {
   }
 }
 
-router.get('/:itemId', verifyJwt, (req, res) => downloadHandler(req, res));
+router.get('/:itemId', verifyJwt, notPrivate, (req, res) => downloadHandler(req, res));
 
 export default router;

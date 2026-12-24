@@ -2,6 +2,7 @@ import { Router } from 'express';
 import prisma from '../db.js';
 import { verifyJwt } from '../middleware/auth.js';
 import { SYSTEM_PROMPT, RISK } from '../services/outreachScreen.js';
+import { visibleDrafts } from '../services/researchVisibility.js';
 
 // The calibration surface for the outreach screen. Every draft the screen
 // has already read can be walked here and given a human verdict, so the
@@ -190,7 +191,7 @@ router.get('/queue', async (req, res) => {
   try {
     const filter = String(req.query.filter || 'all');
     const drafts = await prisma.outreachDraft.findMany({
-      where: { screenedAt: { not: null } },
+      where: { screenedAt: { not: null }, ...visibleDrafts(req.user) },
       include: DRAFT_INCLUDE,
       orderBy: { screenedAt: 'desc' },
       take: 500,
@@ -216,9 +217,10 @@ router.get('/queue', async (req, res) => {
 
 // Agreement across everything labelled so far, plus the disagreement list
 // — which is the prompt-improvement queue in disguise.
-router.get('/metrics', async (_req, res) => {
+router.get('/metrics', async (req, res) => {
   try {
     const labels = await prisma.outreachScreenLabel.findMany({
+      where: { draft: visibleDrafts(req.user) },
       include: { draft: { include: { target: true } } },
     });
     const rows = labels.map((l) => ({
@@ -253,8 +255,8 @@ router.get('/:draftId/grok-prompt', async (req, res) => {
   const draftId = Number(req.params.draftId);
   if (!Number.isInteger(draftId)) return res.status(400).json({ error: 'Bad id' });
   try {
-    const draft = await prisma.outreachDraft.findUnique({
-      where: { id: draftId },
+    const draft = await prisma.outreachDraft.findFirst({
+      where: { id: draftId, ...visibleDrafts(req.user) },
       include: { target: true },
     });
     if (!draft) return res.status(404).json({ error: 'No such draft' });
@@ -306,7 +308,9 @@ router.post('/:draftId', async (req, res) => {
   }
 
   try {
-    const draft = await prisma.outreachDraft.findUnique({ where: { id: draftId } });
+    const draft = await prisma.outreachDraft.findFirst({
+      where: { id: draftId, ...visibleDrafts(req.user) },
+    });
     if (!draft) return res.status(404).json({ error: 'No such draft' });
 
     const data = {
@@ -348,7 +352,9 @@ router.post('/:draftId/claude', async (req, res) => {
     return res.status(400).json({ error: 'risk must be low, elevated, or prohibited' });
   }
   try {
-    const draft = await prisma.outreachDraft.findUnique({ where: { id: draftId } });
+    const draft = await prisma.outreachDraft.findFirst({
+      where: { id: draftId, ...visibleDrafts(req.user) },
+    });
     if (!draft) return res.status(404).json({ error: 'No such draft' });
     const claude = { claudeRisk: risk, claudeReason: reason ? String(reason).slice(0, 600) : null };
     await prisma.outreachScreenLabel.upsert({

@@ -1,10 +1,10 @@
 import { Router, raw } from 'express';
-import { PrismaClient } from '@prisma/client';
+import prisma from '../db.js';
 import { uploadFile, streamDownload } from '../services/oneDriveStorage.js';
 import { isGuestEmail, GUEST_RESEARCH_TICKERS, verifySessionToken } from '../middleware/auth.js';
 import { mentionsSegLabel, projectCarriesSegLabel, withoutSegProjects } from '../services/segLabel.js';
+import { visibleArtifacts, visibleProjects } from '../services/researchVisibility.js';
 
-const prisma = new PrismaClient();
 const router = Router();
 
 // A guest sees only the whitelisted ticker folders on the drive, and may
@@ -128,11 +128,12 @@ function parse(rawPath) {
   return { ticker: parts[0] || null, rest: parts.slice(1) };
 }
 
-async function projects(guestOnly = false) {
+async function projects(user) {
   return prisma.researchProject.findMany({
-    where: guestOnly
-      ? { ownerOnly: false, ticker: { in: GUEST_RESEARCH_TICKERS } }
-      : undefined,
+    where: {
+      ...visibleProjects(user),
+      ...(user?.isGuest ? { ownerOnly: false, ticker: { in: GUEST_RESEARCH_TICKERS } } : {}),
+    },
     select: { id: true, ticker: true, name: true, brief: true, aims: true, folder: true, updatedAt: true },
     orderBy: { updatedAt: 'desc' },
   }).then((rows) => withoutSegProjects(rows));
@@ -156,12 +157,16 @@ async function projects(guestOnly = false) {
  * inside it. The ticker whitelist was the only thing standing between a
  * guest and a hidden project that happened to share a whitelisted ticker.
  * Forty-three confidential documents were readable that way.
+ *
+ * The fix for that asked only whether the caller was a guest, so a
+ * member still saw every hidden project here while the app refused them
+ * the same one. Hidden now means hidden from everybody but the owner.
  */
-async function artifactsFor(ticker, { guest = false } = {}) {
+async function artifactsFor(ticker, user) {
   const matches = await prisma.researchProject.findMany({
     where: {
       ticker: { equals: ticker, mode: 'insensitive' },
-      ...(guest ? { ownerOnly: false } : {}),
+      ...visibleProjects(user),
     },
     select: { id: true, ownerOnly: true, name: true, brief: true, aims: true, folder: true },
   });
@@ -182,7 +187,7 @@ async function artifactsFor(ticker, { guest = false } = {}) {
       // Belt and braces. A hidden artifact stays hidden even if it is
       // sitting in a project somebody forgot to hide, which is exactly
       // the arrangement that failed.
-      ...(guest ? { ownerOnly: false } : {}),
+      ...visibleArtifacts(user),
     },
     select: { id: true, title: true, filename: true, fileRef: true, updatedAt: true },
   });
@@ -215,7 +220,7 @@ router.propfind('*', async (req, res) => {
   try {
     // The root: one folder per project.
     if (!ticker) {
-      const list = await projects(req.user?.isGuest);
+      const list = await projects(req.user);
       const out = [entry(`${base}/`, { isDir: true, name: 'Griffin Fund' })];
       if (depth === 1) {
         for (const p of list) {
@@ -231,7 +236,7 @@ router.propfind('*', async (req, res) => {
     // as good as not there.
     if (guestBlockedTicker(req, ticker)) return res.status(404).end();
 
-    const data = await artifactsFor(ticker, { guest: !!req.user?.isGuest });
+    const data = await artifactsFor(ticker, req.user);
   if (data?.ambiguous) return res.status(409).end();
     if (!data) return res.status(404).end();
     const prefix = rest.join('/');
@@ -276,7 +281,7 @@ router.get('*', async (req, res) => {
   const { ticker, rest } = parse(req.path);
   if (!ticker || !rest.length) return res.status(404).end();
   if (guestBlockedTicker(req, ticker)) return res.status(404).end();
-  const data = await artifactsFor(ticker, { guest: !!req.user?.isGuest });
+  const data = await artifactsFor(ticker, req.user);
   if (data?.ambiguous) return res.status(409).end();
   const row = data?.rows.find((r) => r.title === rest.join('/'));
   if (!row) return res.status(404).end();
@@ -299,7 +304,7 @@ router.put('*', async (req, res) => {
   // Finder writes its own bookkeeping files into any volume it opens.
   // Storing them would put .DS_Store in the project's file list.
   if (name.startsWith('.') || name.startsWith('~$')) return res.status(201).end();
-  const data = await artifactsFor(ticker, { guest: !!req.user?.isGuest });
+  const data = await artifactsFor(ticker, req.user);
   if (data?.ambiguous) return res.status(409).end();
   if (!data) return res.status(404).end();
   try {

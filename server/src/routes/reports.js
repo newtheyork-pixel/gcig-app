@@ -3,6 +3,7 @@ import prisma from '../db.js';
 import { verifyJwt, requireRole } from '../middleware/auth.js';
 import { assertSafeHttpUrl } from '../services/validateUrl.js';
 import { mentionsSegLabel } from '../services/segLabel.js';
+import { mayAttach } from '../services/researchVisibility.js';
 
 const canEditReports = requireRole('PortfolioManager');
 
@@ -31,6 +32,9 @@ router.post('/', canEditReports, async (req, res) => {
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
+  if (fileUrl && !(await mayAttach(prisma, req.user, fileUrl))) {
+    return res.status(400).json({ error: 'That file cannot be attached. Upload it again.' });
+  }
   const report = await prisma.report.create({
     data: {
       title,
@@ -56,6 +60,9 @@ router.put('/:id', canEditReports, async (req, res) => {
     } catch (err) {
       return res.status(err.status || 500).json({ error: err.message });
     }
+  }
+  if (fileUrl && !(await mayAttach(prisma, req.user, fileUrl))) {
+    return res.status(400).json({ error: 'That file cannot be attached. Upload it again.' });
   }
   const data = {};
   if (title !== undefined) data.title = title;

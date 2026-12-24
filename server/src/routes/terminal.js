@@ -38,6 +38,8 @@ import {
 import { extractFileText } from '../services/fileSummarizer.js';
 import { getWireHeadlines, getWireHealth } from '../services/newsFeeds.js';
 import * as quoteScheduler from '../services/quoteScheduler.js';
+import prisma from '../db.js';
+import { mayOpenFile } from '../services/researchVisibility.js';
 import {
   scoreBreaking,
   filterBreaking,
@@ -1864,6 +1866,9 @@ router.get('/research/:ref', async (req, res) => {
     }
 
     const itemId = item.fileRef.slice('onedrive:'.length);
+    if (!(await mayOpenFile(prisma, req.user, itemId))) {
+      return res.status(404).json({ error: 'No such research item.' });
+    }
     const summaries = await summariesFor([item.fileRef]);
     const summary = summaries[item.fileRef] || null;
 

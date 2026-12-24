@@ -731,14 +731,14 @@ router.get('/coverage/:ticker', async (req, res) => {
     // analyst, the true initiation date, and the buy level if a
     // valuation carries one.
     const research = (projects || [])
-      // The privacy rule protects owner-only work from OTHER members —
-      // hiding it from its own owner made DES deny coverage the owner
-      // could open two keystrokes away in RSCH. Same visibility the
-      // projects list applies. The SEG label is a separate hide and
+      // The same visibility the projects list applies: the super admin
+      // and nobody else. This once also let in whoever had created the
+      // project, who then kept its name and buy level after it was
+      // hidden from them. The SEG label is a separate hide and
       // applies to the owner and the super admin too: the name is what
       // the club block prints.
       .filter((p) => !projectCarriesSegLabel(p))
-      .filter((p) => !p.ownerOnly || req.user?.isSuperAdmin || p.createdById === req.user?.id)
+      .filter((p) => !p.ownerOnly || req.user?.isSuperAdmin)
       .map((p) => {
         const v = p.valuations?.[0] || null;
         return {
