@@ -31,16 +31,43 @@ struct ResearchPanel: View {
     @State private var projects: Loadable<[Project]> = .loading
     @State private var openID: Int?
     @State private var query = ""
+    /// The all-stocks sheet. The server keeps it for the owner and tells
+    /// everybody else there is no such thing, so for them this stays nil
+    /// and the panel shows no sign that the screen exists.
+    @State private var sheet: StockSheet?
+    @State private var showSheet = false
+    /// Held here, not in the sheet, so a trip into a research project
+    /// comes back to the stock it left from.
+    @State private var sheetStock: String?
 
     var body: some View {
         Group {
             if let id = openID {
                 ProjectDetail(projectId: id, paneID: paneID, onBack: { openID = nil })
+            } else if showSheet, let sheet {
+                StocksSheetView(sheet: sheet,
+                                onBack: { showSheet = false },
+                                projectFor: projectID(for:),
+                                openProject: { openID = $0 },
+                                open: $sheetStock)
             } else {
                 list
             }
         }
         .task(id: ticker) { await loadProjects() }
+        .task { await loadSheet() }
+    }
+
+    private func projectID(for stock: String) -> Int? {
+        guard case .loaded(let ps) = projects else { return nil }
+        return ps.first { $0.ticker?.uppercased() == stock.uppercased() }?.id
+    }
+
+    private func loadSheet() async {
+        guard let data = try? await API.shared.get("/research/sheets/criteria"),
+              let env = try? await API.shared.decode(StockSheet.Envelope.self, from: data)
+        else { return }
+        sheet = env.data
     }
 
     /// A pile heading. Shown only when there are two piles to tell
@@ -113,6 +140,10 @@ struct ResearchPanel: View {
                 HStack {
                     SectionLabel(text: "Research projects")
                     Spacer()
+                    if let sheet {
+                        Button("All stocks · \(sheet.names.count)") { showSheet = true }
+                            .buttonStyle(TermButtonStyle())
+                    }
                     if let t = ticker {
                         Text("scoped to \(t)").font(Term.mono(10)).foregroundStyle(Term.fgMuted)
                     }
