@@ -1940,6 +1940,19 @@ model ResearchValuation {
   @@index([ticker, asOf(sort: Desc)])
 }
 
+// One whole document behind an owner-only research screen. The first
+// is the all-stocks screen: every researched name, its return a year
+// and the criteria it meets. The document is built by a script that
+// lives with the research, outside this repository, and is replaced
+// whole each time. Nothing about the names is committed here.
+model ResearchSheet {
+  key         String   @id
+  data        Json
+  updatedById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 // A name worth watching, and why it got on the list.
 //
 // The source field is the point. A ticker we hold, a ticker a manager we

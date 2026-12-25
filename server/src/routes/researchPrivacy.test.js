@@ -136,6 +136,10 @@ const DOUBLES = {
   researchQuestion: model(() => [{ id: 91, projectId: 10 }, { id: 92, projectId: 20 }].map(withProject)),
   outreachMessage: model(() => [{ id: 41, targetId: 51 }, { id: 42, targetId: 52 }].map(withTarget), edits([{ id: 41 }, { id: 42 }])),
   siteVisit: model(() => []), researchValuation: model(() => []), callAttempt: model(() => []),
+  researchSheet: {
+    findUnique: async ({ where }) => (where.key === 'criteria' ? { key: 'criteria', updatedAt: now, data: { names: [{ t: 'ZZZQ' }] } } : null),
+    upsert: async (a) => { wrote.push(a); return { key: a.where.key, updatedAt: now }; },
+  },
   report: model(() => REPORTS, { ...edits(REPORTS), create: never }),
   pitch: model(() => []), event: model(() => []), pitchRequest: model(() => []), fileSummary: model(() => []),
   researchTarget: model(() => T.map(withProject), edits(T)),
@@ -337,4 +341,30 @@ test('drive: a save over a file already in the project is taken as PUT and as PO
     assert.equal(r.status, 400, method);
     assert.match(r.text, /No file uploaded/, method);
   }
+});
+
+test('sheets: the owner reads and loads one, and nobody else can tell it is there', async () => {
+  const mine = await call(OWNER, 'GET', '/api/research/sheets/criteria');
+  assert.equal(mine.status, 200);
+  assert.match(mine.text, /ZZZQ/);
+  // A member gets the reply a mistyped key gets, word for word.
+  const none = await call(OWNER, 'GET', '/api/research/sheets/nothing-here');
+  assert.equal(none.status, 404);
+  for (const who of [PRESIDENT, JUNIOR]) {
+    const r = await call(who, 'GET', '/api/research/sheets/criteria');
+    assert.equal(r.status, 404);
+    assert.equal(r.text, none.text);
+    const w = await call(who, 'PUT', '/api/research/sheets/criteria', '{"data":{"names":[]}}');
+    assert.equal(w.status, 404);
+    assert.equal(w.text, none.text);
+  }
+  const guest = await call(GUEST, 'GET', '/api/research/sheets/criteria');
+  assert.equal(guest.status, 403);
+  assert.doesNotMatch(guest.text, /ZZZQ/);
+  assert.equal(wrote.length, 0);
+  // The owner's load replaces the whole document. A list is not one.
+  assert.equal((await call(OWNER, 'PUT', '/api/research/sheets/criteria', '{"data":[1]}')).status, 400);
+  assert.equal(wrote.length, 0);
+  assert.equal((await call(OWNER, 'PUT', '/api/research/sheets/criteria', '{"data":{"names":[]}}')).status, 200);
+  assert.equal(wrote.splice(0).length, 1);
 });
