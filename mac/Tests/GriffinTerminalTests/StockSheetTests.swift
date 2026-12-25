@@ -21,7 +21,8 @@ final class StockSheetTests: XCTestCase {
          "tests":[{"n":1,"name":"Earnings growth","rule":"10% a year","result":"pass","number":"Up 12% a year"},
                   {"n":7,"name":"Mild cycles","rule":"5% or less","result":"none","number":null}],
          "count8":6,"testsMet":5,"testsScored":7,"fileLine":"6 of 8","countNote":null,
-         "cases":[{"name":"Bear","ret":-4.0},{"name":"Base","ret":8.0},{"name":"Bull","ret":12.5}],"doubt":null},
+         "cases":[{"name":"Bear","ret":-4.0},{"name":"Base","ret":8.0},{"name":"Bull","ret":12.5}],"doubt":null,
+         "note":"An older batch.","priceNote":"1 December 2025 close."},
         {"t":"YYYQ","name":"Bare Co"}
       ]}}
     """
@@ -34,6 +35,7 @@ final class StockSheetTests: XCTestCase {
         XCTAssertEqual(full.tests?.count, 2)
         XCTAssertEqual(full.cases?.map(\.name), ["Bear", "Base", "Bull"])
         XCTAssertEqual(full.barrier?.read, "fails")
+        XCTAssertEqual(full.priceNote, "1 December 2025 close.")
         // No count is said as no count, never as nought of eight.
         XCTAssertEqual(env.data.names[1].testsLine, "n/a")
         XCTAssertNil(env.data.names[1].ret)

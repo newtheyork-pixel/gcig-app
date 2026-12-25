@@ -78,6 +78,11 @@ struct StockSheet: Decodable {
         let countNote: String?
         let cases: [Case]?
         let doubt: String?
+        /// A line about this row alone, shown under its name. For what
+        /// the reader must know first, such as an older batch.
+        let note: String?
+        /// This row's own price date, when it is not the document's.
+        let priceNote: String?
         var id: String { t }
 
         /// "6 of 8", or that there is no count.
@@ -430,6 +435,12 @@ struct StockDetailBody: View {
                 Text(row.priceText ?? "").font(Term.mono(12)).foregroundStyle(Term.fgDim)
             }
 
+            if let note = row.note, !note.isEmpty {
+                Text(note).font(Term.mono(10)).foregroundStyle(Term.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             VStack(alignment: .leading, spacing: 3) {
                 SectionLabel(text: "What it does")
                 if let what = row.what {
@@ -468,7 +479,7 @@ struct StockDetailBody: View {
                     }
                 }
                 if let src = row.source {
-                    Text("Number from: \(src). \(prices.map { "Prices: \($0)" } ?? "")")
+                    Text("Number from: \(src). \((row.priceNote ?? prices).map { "Prices: \($0)" } ?? "")")
                         .font(Term.mono(9)).foregroundStyle(Term.fgMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
