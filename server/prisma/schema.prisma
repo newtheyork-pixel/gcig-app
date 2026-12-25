@@ -1887,6 +1887,15 @@ model ResearchValuation {
   // Share price the targets were struck against, so an upside figure
   // stays honest as the market moves.
   priceAtWrite    Float?
+  // What the cases are expected to return, in percent a year: all of
+  // them weighed together, then each on its own. Stored rather than
+  // worked out from the three values, because that sum needs things
+  // this row does not hold (how many years, the weights, the dividend).
+  // Null on a model that states a value for today and not a return.
+  estReturn       Float?
+  estReturnBear   Float?
+  estReturnBase   Float?
+  estReturnBull   Float?
   // The currency the three cases are in. Lindt trades at CHF 95,600 a
   // registered share; rendering that with a dollar sign is not a
   // cosmetic slip, it is a different number. Defaults to USD because

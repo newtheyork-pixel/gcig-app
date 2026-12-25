@@ -1276,7 +1276,12 @@ function ValuationRow({ v, project, onChanged }) {
     onChanged();
   }
 
-  const cell = (label, val) => {
+  // A return a year, signed and to one decimal. Null stays null: a
+  // model that states no return shows none.
+  const perYear = (r) => (r == null ? null : `${r >= 0 ? '+' : ''}${Number(r).toFixed(1)}% a year`);
+  const tone = (r) => (r >= 0 ? 'var(--term-positive)' : 'var(--term-negative)');
+
+  const cell = (label, val, ret) => {
     const up = upside(val, ref);
     return (
       <div style={{ minWidth: 92 }}>
@@ -1286,6 +1291,9 @@ function ValuationRow({ v, project, onChanged }) {
           <div style={{ fontSize: 10, color: up >= 0 ? 'var(--term-positive)' : 'var(--term-negative)' }}>
             {up >= 0 ? '+' : ''}{up.toFixed(0)}%
           </div>
+        )}
+        {ret == null ? null : (
+          <div style={{ fontSize: 10, color: tone(ret) }}>{perYear(ret)}</div>
         )}
       </div>
     );
@@ -1319,10 +1327,19 @@ function ValuationRow({ v, project, onChanged }) {
           </div>
         ) : (
           <>
-            {cell('BEAR', v.bear)}
-            {cell('BASE', v.base)}
-            {cell('BULL', v.bull)}
+            {cell('BEAR', v.bear, v.estReturnBear)}
+            {cell('BASE', v.base, v.estReturnBase)}
+            {cell('BULL', v.bull, v.estReturnBull)}
           </>
+        )}
+        {/* The one number the cases add up to. Shown first among the
+            reference figures because it is the answer the model gives. */}
+        {v.estReturn == null ? null : (
+          <div style={{ minWidth: 110 }}>
+            <div style={{ color: 'var(--term-fg-muted)', fontSize: 10, letterSpacing: 0.5 }}>EST. RETURN</div>
+            <div style={{ color: tone(v.estReturn), fontSize: 13 }}>{perYear(v.estReturn)}</div>
+            <div style={{ color: 'var(--term-fg-muted)', fontSize: 10 }}>all cases weighed</div>
+          </div>
         )}
         {/* Upside is meaningless without saying what it is against, and a
             stale reference price quietly turns into a wrong percentage. */}
@@ -1432,7 +1449,7 @@ function ValuationRow({ v, project, onChanged }) {
 }
 
 function ValuationForm({ project, onDone, setFlash }) {
-  const [f, setF] = useState({ kind: 'dcf', name: '', bear: '', base: '', bull: '', priceAtWrite: '', note: '', currency: 'USD', buyBelow: '', reviewBy: '', watchers: '' });
+  const [f, setF] = useState({ kind: 'dcf', name: '', bear: '', base: '', bull: '', priceAtWrite: '', note: '', currency: 'USD', buyBelow: '', reviewBy: '', watchers: '', estReturn: '', estReturnBear: '', estReturnBase: '', estReturnBull: '' });
   const [rows, setRows] = useState(() => SUGGESTED.dcf.map((label) => ({ label, value: '', claimId: '' })));
   const [saving, setSaving] = useState(false);
 
@@ -1497,6 +1514,21 @@ function ValuationForm({ project, onDone, setFlash }) {
           <input
             key={k}
             style={{ ...termInput, flex: '1 1 88px' }}
+            placeholder={ph}
+            inputMode="decimal"
+            value={f[k]}
+            onChange={(e) => setF({ ...f, [k]: e.target.value })}
+          />
+        ))}
+      </div>
+
+      {/* Optional. Left empty on a model that states a value for today
+          and no return. */}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {[['estReturn', 'Est. return, % a year'], ['estReturnBear', 'Bear % a year'], ['estReturnBase', 'Base % a year'], ['estReturnBull', 'Bull % a year']].map(([k, ph]) => (
+          <input
+            key={k}
+            style={{ ...termInput, flex: '1 1 110px' }}
             placeholder={ph}
             inputMode="decimal"
             value={f[k]}
