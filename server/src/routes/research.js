@@ -3612,6 +3612,10 @@ router.post('/projects/:id/valuations', canResearch, async (req, res) => {
         base: num(base),
         bull: num(bull),
         priceAtWrite: num(priceAtWrite),
+        estReturn: num(req.body?.estReturn),
+        estReturnBear: num(req.body?.estReturnBear),
+        estReturnBase: num(req.body?.estReturnBase),
+        estReturnBull: num(req.body?.estReturnBull),
         // Three letters, upper-cased. A free-text currency is a currency
         // that eventually reads "swiss francs" in one row and "CHF" in
         // the next and cannot be compared.
@@ -3643,7 +3647,8 @@ router.patch('/valuations/:id', canResearch, async (req, res) => {
     const data = {};
     if (b.name !== undefined) data.name = String(b.name).slice(0, 200);
     if (b.kind !== undefined && VALUATION_KINDS.has(b.kind)) data.kind = b.kind;
-    for (const k of ['bear', 'base', 'bull', 'priceAtWrite', 'buyBelow']) {
+    for (const k of ['bear', 'base', 'bull', 'priceAtWrite', 'buyBelow',
+      'estReturn', 'estReturnBear', 'estReturnBase', 'estReturnBull']) {
       if (b[k] !== undefined) data[k] = num(b[k]);
     }
     // Moving the level re-arms it, but only a real MOVE — comparing
