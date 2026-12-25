@@ -467,6 +467,12 @@ struct ProjectFull: Decodable {
         let base: Double?
         let bull: Double?
         let priceAtWrite: Double?
+        /// Percent a year: all cases weighed together, then each alone.
+        /// Absent on a model that states a value for today, not a return.
+        let estReturn: Double?
+        let estReturnBear: Double?
+        let estReturnBase: Double?
+        let estReturnBull: Double?
         let currency: String?
         let buyBelow: Double?
         let reviewBy: String?
@@ -3671,9 +3677,21 @@ private struct ValuationTab: View {
                     }
                     .frame(minWidth: 240, alignment: .leading)
                 } else {
-                    caseCell("BEAR", v.bear, ref: ref, ccy: v.currency)
-                    caseCell("BASE", v.base, ref: ref, ccy: v.currency)
-                    caseCell("BULL", v.bull, ref: ref, ccy: v.currency)
+                    caseCell("BEAR", v.bear, ref: ref, ccy: v.currency, ret: v.estReturnBear)
+                    caseCell("BASE", v.base, ref: ref, ccy: v.currency, ret: v.estReturnBase)
+                    caseCell("BULL", v.bull, ref: ref, ccy: v.currency, ret: v.estReturnBull)
+                }
+                // The answer a three-case model gives. It sits beside
+                // the cases, not in the note, because it is the number
+                // a reader came for.
+                if let r = v.estReturn {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("EST. RETURN").font(Term.mono(9)).tracking(0.5).foregroundStyle(Term.fgMuted)
+                        Text(Self.perYear(r)).font(Term.mono(12, weight: .bold))
+                            .foregroundStyle(r >= 0 ? Term.positive : Term.negative)
+                        Text("all cases weighed").font(Term.mono(9)).foregroundStyle(Term.fgMuted)
+                    }
+                    .frame(minWidth: 96, alignment: .leading)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(ref == nil ? "NO REF PRICE" : (refIsLive ? "VS LIVE" : "VS AT WRITE"))
@@ -3760,7 +3778,8 @@ private struct ValuationTab: View {
         .overlay(alignment: .top) { Rectangle().fill(Term.border).frame(height: 1).opacity(0.5) }
     }
 
-    private func caseCell(_ label: String, _ val: Double?, ref: Double?, ccy: String?) -> some View {
+    private func caseCell(_ label: String, _ val: Double?, ref: Double?, ccy: String?,
+                          ret: Double? = nil) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label).font(Term.mono(9)).tracking(0.5).foregroundStyle(Term.fgMuted)
             Text(moneyCcy(val, ccy)).font(Term.mono(12)).foregroundStyle(Term.white)
@@ -3770,8 +3789,19 @@ private struct ValuationTab: View {
                     .font(Term.mono(9))
                     .foregroundStyle(up >= 0 ? Term.positive : Term.negative)
             }
+            if let ret {
+                Text(Self.perYear(ret))
+                    .font(Term.mono(9))
+                    .foregroundStyle(ret >= 0 ? Term.positive : Term.negative)
+            }
         }
         .frame(minWidth: 78, alignment: .leading)
+    }
+
+    /// "+5.6% a year". One decimal: the cases are estimates, and a
+    /// second decimal claims more than the model knows.
+    static func perYear(_ r: Double) -> String {
+        "\(r >= 0 ? "+" : "")\(String(format: "%.1f", r))% a year"
     }
 
     // The claim pin: an assumption that cites a claim shows the words
