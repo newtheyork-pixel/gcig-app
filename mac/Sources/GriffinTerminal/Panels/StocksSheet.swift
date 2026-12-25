@@ -24,6 +24,9 @@ struct StockSheet: Decodable {
         let score: String?
         let read: String?
         let why: String?
+        /// True when the reason is our reading, with the company's
+        /// words inside it. Otherwise it is the company's own words.
+        let ours: Bool?
     }
 
     struct TestRow: Decodable, Identifiable {
@@ -493,7 +496,7 @@ struct StockDetailBody: View {
                     .padding(.bottom, 2)
                 quality("Growth", row.growth)
                 quality("Returns", row.returns)
-                quality("Barrier", row.barrier, quoted: row.barrier?.why != nil)
+                quality("Barrier", row.barrier, quoted: row.barrier?.why != nil && row.barrier?.ours != true)
                 HStack(alignment: .top, spacing: 10) {
                     let other = row.other ?? []
                     Text(other.isEmpty ? "NONE" : other.joined(separator: ", ").uppercased())
