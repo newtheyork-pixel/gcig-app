@@ -83,6 +83,9 @@ struct StockSheet: Decodable {
         let note: String?
         /// This row's own price date, when it is not the document's.
         let priceNote: String?
+        /// Where this row's eight test rows come from, when that is
+        /// not what the document says of the rest.
+        let testsNote: String?
         var id: String { t }
 
         /// "6 of 8", or that there is no count.
@@ -523,7 +526,7 @@ struct StockDetailBody: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 2)
                 }
-                if let testsNote {
+                if let testsNote = row.testsNote ?? testsNote {
                     Text(testsNote).font(Term.mono(9)).foregroundStyle(Term.fgMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 3)
