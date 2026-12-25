@@ -4230,3 +4230,47 @@ router.get('/artifacts/extract-status', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Research sheets: one stored document behind an owner-only screen.
+//
+// The all-stocks screen (every researched name, its return a year and the
+// criteria it meets) is drawn from one document. A script kept with the
+// research builds it and loads it here whole; none of it is in this code.
+//
+// Owner only, to read and to write. Anyone else is told the sheet does not
+// exist, in the words a mistyped key gets. A refusal of its own would say
+// that a private screen is there.
+// ---------------------------------------------------------------------------
+const SHEET_KEY = /^[a-z0-9-]{1,40}$/;
+const noSheet = (res) => res.status(404).json({ error: 'No such sheet.' });
+
+router.get('/sheets/:key', async (req, res) => {
+  const key = String(req.params.key || '');
+  if (!SHEET_KEY.test(key) || !isSuperAdminEmail(req.user?.email)) return noSheet(res);
+  try {
+    const row = await prisma.researchSheet.findUnique({ where: { key } });
+    if (!row) return noSheet(res);
+    res.json({ key: row.key, updatedAt: row.updatedAt, data: row.data });
+  } catch (err) {
+    console.error('research/sheets read failed:', err.message);
+    res.status(500).json({ error: 'Could not load the sheet' });
+  }
+});
+
+router.put('/sheets/:key', async (req, res) => {
+  const key = String(req.params.key || '');
+  if (!SHEET_KEY.test(key) || !isSuperAdminEmail(req.user?.email)) return noSheet(res);
+  const data = req.body?.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return res.status(400).json({ error: 'data must be an object.' });
+  }
+  try {
+    const by = { data, updatedById: req.user?.id ?? null };
+    const row = await prisma.researchSheet.upsert({ where: { key }, create: { key, ...by }, update: by });
+    res.json({ key: row.key, updatedAt: row.updatedAt });
+  } catch (err) {
+    console.error('research/sheets write failed:', err.message);
+    res.status(500).json({ error: 'Could not save the sheet' });
+  }
+});
