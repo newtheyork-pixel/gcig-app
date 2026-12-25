@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import CryptoKit
 
 // RSCH / FLD — the research workspace, at parity with the web terminal.
 //
@@ -1256,6 +1258,13 @@ private struct ProjectDetail: View {
     @State private var briefOpen = false
     @State private var busy = false
     @State private var err: String?
+    /// A mark of the project as the server last sent it. A check that
+    /// brings back the same bytes changes nothing and redraws nothing.
+    @State private var shown: String?
+    /// When the whole project was last asked for.
+    @State private var lastFetch = Date.distantPast
+    /// The panel keeps itself current, so it has to say when it cannot.
+    @State private var offline = false
     @State private var openTargetID: Int?
     @State private var readerArtifactID: Int?
     /// A stored file being read in place. Identifiable so the viewer can
@@ -1285,12 +1294,15 @@ private struct ProjectDetail: View {
                 if busy {
                     ProgressView().controlSize(.small).tint(Term.amber)
                 }
-                Button("Refresh") { Task { await load(initial: false) } }
-                    .buttonStyle(TermButtonStyle())
-                    .disabled(busy)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             Divider().overlay(Term.border)
+
+            if offline {
+                Text("Cannot reach the server. This is the last copy loaded.")
+                    .font(Term.mono(10)).foregroundStyle(Term.fgMuted)
+                    .padding(.horizontal, 10).padding(.top, 4)
+            }
 
             if let err {
                 Text(err).font(Term.mono(10)).foregroundStyle(Term.negative)
@@ -1360,8 +1372,15 @@ private struct ProjectDetail: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { statusLine }
         .task { await load(initial: true) }
-        // Nobody should have to press Refresh to see a save.
+        // There is no Refresh button. The panel asks by itself: every few
+        // seconds for files, and for the rest on a tab change, on coming
+        // back to the app, and once a minute.
         .task(id: projectId) { await watchForChanges() }
+        .onChange(of: tab) { _, _ in Task { await freshen() } }
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await freshen() }
+        }
         .onAppear { publishTabs() }
         // Re-published when the pane takes focus, because the map is
         // global and the last panel to publish owns the digits. Without
@@ -1547,37 +1566,80 @@ private struct ProjectDetail: View {
     // panel, refresh failures land in the error line above content the
     // reader can still see.
     /// Ask the cheap question every few seconds, and fetch the project
-    /// only when the answer is yes. The manifest is one small row per
-    /// project (count of files and the time of the newest change), the
-    /// same one the drive polls; the project itself is hundreds of
-    /// kilobytes and is not worth asking for on a timer.
+    /// when the answer is yes. The manifest is one small row per project
+    /// (count of files and the time of the newest change), the same one
+    /// the drive polls.
+    ///
+    /// The manifest only knows about files. Interviews, outreach and the
+    /// rest change without moving it, so the whole project is also asked
+    /// for once a minute while the app is in front. Not more often: the
+    /// largest project is megabytes.
     private func watchForChanges() async {
         struct Row: Decodable { let id: Int; let artifacts: Int?; let stamp: String? }
         var last: String?
+        var misses = 0
+        var tries = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(4))
             if Task.isCancelled { return }
             // An action in flight reloads the project itself when it ends.
             if busy { continue }
             guard let data = try? await API.shared.get("/research/projects/manifest"),
-                  let rows = try? await API.shared.decode([Row].self, from: data),
-                  let me = rows.first(where: { $0.id == projectId }) else { continue }
+                  let rows = try? await API.shared.decode([Row].self, from: data) else {
+                if Task.isCancelled { return }
+                // One missed answer is a blip. Three in a row is worth a line.
+                misses += 1
+                if misses >= 3 { offline = true }
+                continue
+            }
+            misses = 0
+            offline = false
+            guard let me = rows.first(where: { $0.id == projectId }) else { continue }
             let now = "\(me.artifacts ?? -1)@\(me.stamp ?? "")"
-            if let last, last != now { await load(initial: false) }
-            last = now
+            if let was = last, was != now {
+                // Kept as unseen until the project has really been fetched,
+                // so a failed fetch is tried again on the next turn. Three
+                // tries, then the minute check takes over: a fetch that
+                // can never succeed must not be repeated every four seconds.
+                tries += 1
+                if await load(initial: false, quiet: true) || tries >= 3 { last = now; tries = 0 }
+            } else {
+                last = now
+                if NSApplication.shared.isActive, Date().timeIntervalSince(lastFetch) >= 60 {
+                    await load(initial: false, quiet: true)
+                }
+            }
         }
     }
 
-    private func load(initial: Bool) async {
+    /// What the Refresh button did, asked for by a tab change or a return
+    /// to the app instead of a press. Not more than once in ten seconds.
+    private func freshen() async {
+        guard !busy, Date().timeIntervalSince(lastFetch) >= 10 else { return }
+        await load(initial: false, quiet: true)
+    }
+
+    /// `quiet` is a check nobody asked for. It leaves the screen alone
+    /// when nothing changed, and it never writes or clears the error
+    /// line: that line belongs to whatever the reader last did.
+    @discardableResult
+    private func load(initial: Bool, quiet: Bool = false) async -> Bool {
         if initial { state = .loading }
+        lastFetch = Date()
         do {
             let data = try await API.shared.get("/research/projects/\(projectId)")
+            let mark = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            if quiet, mark == shown { return true }
             let p = try await API.shared.decode(ProjectFull.self, from: data)
             state = .loaded(p)
-            if !initial { err = nil }
+            shown = mark
+            if !initial, !quiet { err = nil }
+            return true
         } catch {
+            if quiet { return false }
             if initial { state = .failed(error.localizedDescription) }
             else { err = error.localizedDescription }
+            return false
         }
     }
 
