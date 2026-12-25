@@ -1,16 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { format } from 'date-fns';
-import { Wallet, Plus, Trash2 } from 'lucide-react';
+import { Wallet, Plus, Trash2, ChevronRight } from 'lucide-react';
 import api from '../api/client.js';
 import Card from './Card.jsx';
 import Button from './Button.jsx';
 import ResetBookButton from './ResetBookButton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { heldByTicker, rowHolding } from '../utils/ledgerRow.js';
 
 // The fund's cash, straight off the Transaction ledger: the running balance up
 // top, every movement below. Buy/Sell rows arrive from trade settlement and are
 // read-only here; the super admin can add the manual ones (a contribution, a
 // withdrawal, a money-market dividend, a fee) and remove a mistaken manual row.
+//
+// A row that names a position the fund still holds is a button: it opens that
+// position's own view, so a trade leads straight to how it has done since.
 const MANUAL_KINDS = ['Deposit', 'Withdraw', 'Dividend', 'Fee'];
 const MANUAL = new Set(MANUAL_KINDS);
 
@@ -23,8 +27,9 @@ function fmtMoney(n) {
   });
 }
 
-export default function CashLedgerCard({ onReset } = {}) {
+export default function CashLedgerCard({ onReset, holdings, onOpenHolding } = {}) {
   const { isSuperAdmin } = useAuth();
+  const held = useMemo(() => heldByTicker(holdings), [holdings]);
   const [cash, setCash] = useState(null);
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -139,53 +144,82 @@ export default function CashLedgerCard({ onReset } = {}) {
         )}
 
         <div className="mt-4">
+          {!loading && onOpenHolding && rows.some((t) => rowHolding(t, held)) && (
+            <div className="mb-2 text-xs text-navy-400">
+              Select a trade to see how that position has performed.
+            </div>
+          )}
           {loading ? (
             <div className="py-6 text-center text-xs text-navy-400">Loading…</div>
           ) : rows.length === 0 ? (
             <div className="py-6 text-center text-xs text-navy-400">No cash movements yet.</div>
           ) : (
-            <ul className="divide-y divide-navy-50 rounded-lg border border-navy-100">
-              {rows.map((t) => (
-                <li key={t.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      t.cashDelta >= 0
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-red-100 text-red-800'
-                    }`}
-                  >
-                    {t.kind}
-                  </span>
-                  <span className="min-w-0 truncate text-navy">
-                    {t.ticker ? <span className="font-semibold">{t.ticker} </span> : null}
-                    {t.note ||
-                      (t.shares != null
-                        ? `${t.shares} sh @ $${Number(t.pricePerShare).toFixed(2)}`
-                        : '')}
-                  </span>
-                  <span className="ml-auto whitespace-nowrap text-xs text-navy-400">
-                    {t.executedAt ? format(new Date(t.executedAt), 'MMM d') : ''}
-                  </span>
-                  <span
-                    className={`w-24 text-right font-semibold tabular-nums ${
-                      t.cashDelta >= 0 ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    {t.cashDelta >= 0 ? '+' : '−'}
-                    {fmtMoney(Math.abs(t.cashDelta))}
-                  </span>
-                  {isSuperAdmin && MANUAL.has(t.kind) && (
-                    <button
-                      type="button"
-                      onClick={() => remove(t.id)}
-                      className="text-navy-300 hover:text-red-600"
-                      title="Delete"
+            <ul className="divide-y divide-navy-50 overflow-hidden rounded-lg border border-navy-100">
+              {rows.map((t) => {
+                const holding = onOpenHolding ? rowHolding(t, held) : null;
+                const cells = (
+                  <>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        t.cashDelta >= 0
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-red-100 text-red-800'
+                      }`}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </li>
-              ))}
+                      {t.kind}
+                    </span>
+                    <span className="min-w-0 truncate text-navy">
+                      {t.ticker ? <span className="font-semibold">{t.ticker} </span> : null}
+                      {t.note ||
+                        (t.shares != null
+                          ? `${t.shares} sh @ $${Number(t.pricePerShare).toFixed(2)}`
+                          : '')}
+                    </span>
+                    <span className="ml-auto whitespace-nowrap text-xs text-navy-400">
+                      {t.executedAt ? format(new Date(t.executedAt), 'MMM d') : ''}
+                    </span>
+                    <span
+                      className={`w-24 text-right font-semibold tabular-nums ${
+                        t.cashDelta >= 0 ? 'text-emerald-700' : 'text-red-700'
+                      }`}
+                    >
+                      {t.cashDelta >= 0 ? '+' : '−'}
+                      {fmtMoney(Math.abs(t.cashDelta))}
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={t.id} className="flex items-center text-sm">
+                    {holding ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenHolding(holding)}
+                        title={`See ${t.ticker} performance`}
+                        aria-label={`See ${t.ticker} performance`}
+                        className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left transition hover:bg-navy-50 focus:outline-none focus-visible:bg-navy-50"
+                      >
+                        {cells}
+                        <ChevronRight className="h-4 w-4 shrink-0 text-navy-300" />
+                      </button>
+                    ) : (
+                      <div className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2">
+                        {cells}
+                        <span className="w-4 shrink-0" />
+                      </div>
+                    )}
+                    {isSuperAdmin && MANUAL.has(t.kind) && (
+                      <button
+                        type="button"
+                        onClick={() => remove(t.id)}
+                        className="mr-3 text-navy-300 hover:text-red-600"
+                        title="Delete"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
