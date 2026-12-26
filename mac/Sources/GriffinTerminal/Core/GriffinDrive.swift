@@ -60,6 +60,97 @@ final class GriffinDrive: ObservableObject {
     /// window: no push runs while a pull is landing bytes.
     private var pulling = false
 
+    /// Volume path → which stored file the copy on disk was made from.
+    /// This is what lets a pull see that the server now holds a newer
+    /// file under a name the drive already has. Without it the first
+    /// version a member received was the version they kept.
+    private var records = DriveRefresh.load(DriveRefresh.recordsURL)
+    private var recordsDirty = false
+
+    /// Copies on the drive with no record yet, waiting for their first
+    /// look. Asked about a few at a time: on the launch after this
+    /// shipped that is every file on the drive, and asking all at once
+    /// would spend the whole request allowance the panels share.
+    private var unchecked: [String: Unchecked] = [:]
+    private struct Unchecked: Sendable {
+        let item: String
+        let url: URL
+        /// The project row changed after this copy was written. That is
+        /// not proof the file did, but these are the only copies that
+        /// can be stale, so they are looked at first: the member with a
+        /// blank report should not wait behind a thousand files that
+        /// cannot have changed.
+        let suspect: Bool
+        /// Hold off until then. A copy open in Word, or a server that
+        /// did not answer, is worth another look in a minute and not in
+        /// eight seconds.
+        var notBefore: Date? = nil
+        /// Looks that ended in "try again". Each one doubles the wait,
+        /// to an hour: a copy that can never be settled (no room for
+        /// the kept copy, say) must not cost a download a minute for as
+        /// long as the app is open.
+        var tries = 0
+        /// When the copy got here, as read before this app renamed it.
+        /// A rename can restamp the folder's "date added", and a stale
+        /// copy that looks freshly arrived is judged an edit and kept
+        /// for good.
+        var arrivedBefore: Double? = nil
+        /// How the copy looked the moment this run wrote it, and which
+        /// stored file it was, when this run downloaded it. While it
+        /// still looks like that nobody has touched it, so whatever
+        /// the server holds now may replace it: a download that
+        /// stopped early, or a newer file stored seconds later.
+        var fresh: Fresh? = nil
+    }
+    private struct Fresh: Sendable {
+        let wrote: DriveRefresh.Local
+        let item: String
+    }
+
+    /// Copies a first look could not call either way, by the stored
+    /// file that was asked about. Without it every pull of the project
+    /// would queue them again and ask the same question for the same
+    /// answer, eight a cycle, for as long as the app is open.
+    private var leftAlone: [String: String] = [:]
+
+    /// When this run last sent each file up. A project listing that
+    /// was already on its way back when an upload landed still names
+    /// the file from before it, and read naively that says the copy
+    /// just sent is the old one.
+    private var pushedAt: [String: Date] = [:]
+
+    /// Pulls in a row that found a stale copy open, per project. The
+    /// wait doubles to five minutes: a lock file left behind by a
+    /// crash looks exactly like an open document, forever.
+    private var openWaits: [Int: Int] = [:]
+    private static let checksPerCycle = 8
+    private var checking = false
+    /// The server said to slow down. The first look is the one caller
+    /// here that can wait an hour without anybody noticing.
+    private var firstLookPausedUntil: Date?
+
+    /// Volume paths the first look is working on right now. The watcher
+    /// leaves these alone, so a copy we are in the middle of replacing
+    /// is not read as a local edit and pushed straight back. Narrower
+    /// than `pulling` on purpose: that flag stops every push, and the
+    /// first look runs for minutes after a launch, during which a
+    /// member's own save must still go up.
+    private var incoming: Set<String> = []
+
+    /// A copy the server has outgrown: which stored file to fetch, and
+    /// how the copy looked when that was decided.
+    private struct Stale: Sendable {
+        let volKey: String
+        let item: String
+        let dest: URL
+        let was: DriveRefresh.Local
+    }
+
+    /// Projects to pull again although nothing changed on the server,
+    /// and when. A copy that was open in Word could not be replaced;
+    /// the fingerprint will not move again to remind us.
+    private var lookAgain: [Int: Date] = [:]
+
     var root: URL? { ticker.map { FinderSync.root(project: $0) } }
 
     /// Begin watching one project. Idempotent: starting twice on the same
@@ -74,6 +165,7 @@ final class GriffinDrive: ObservableObject {
         guard FileManager.default.fileExists(atPath: base.path) else { return }
         seedKnown(base)
         startWatching(base)
+        DriveRefresh.prune(DriveRefresh.keptRoot)
         poller = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.pullAll()
@@ -110,7 +202,30 @@ final class GriffinDrive: ObservableObject {
     /// fetch, and skipping it is the whole reason this can run often.
     private var seen: [Int: String] = [:]
 
+    /// One at a time. The poller calls this every eight seconds and so
+    /// does every return to the app, and two pulls of one project used
+    /// to run side by side: each fetching the same files, each lowering
+    /// the flag that keeps the watcher's hands off a download while the
+    /// other was still writing. A call that arrives during a pull asks
+    /// for one more pass after it, so "sync the moment I look" still
+    /// holds.
+    private var pullingAll = false
+    private var pullAgain = false
+
     private func pullAll() async {
+        if pullingAll {
+            pullAgain = true
+            return
+        }
+        pullingAll = true
+        defer { pullingAll = false }
+        repeat {
+            pullAgain = false
+            await pullAllOnce()
+        } while pullAgain && !Task.isCancelled
+    }
+
+    private func pullAllOnce() async {
         struct P: Decodable {
             let id: Int; let ticker: String?
             let artifacts: Int?; let stamp: String?
@@ -120,12 +235,20 @@ final class GriffinDrive: ObservableObject {
         }
         guard let data = try? await API.shared.get("/research/projects/manifest") else { return }
         let list = (try? await API.shared.decode([P].self, from: data)) ?? []
+        let listedBefore = listed.count
+        let hadProjects = projectsRead
+        if !list.isEmpty { projectsRead = true }
         for p in list {
             guard let t = p.ticker, !t.isEmpty else { continue }
             projectByTicker[t.uppercased()] = p.id
             // Unchanged since the last cycle: do not spend a request, and
-            // more importantly do not spend the 300KB.
-            if seen[p.id] == p.fingerprint { continue }
+            // more importantly do not spend the 300KB. Unless a copy was
+            // left stale because it was open, in which case the server
+            // will not change again to tell us and the clock has to.
+            if seen[p.id] == p.fingerprint {
+                guard let due = lookAgain[p.id], due <= Date() else { continue }
+            }
+            lookAgain[p.id] = nil
             projectId = p.id
             ticker = t
             // Recorded only on a complete pull. The comment used to say
@@ -142,6 +265,20 @@ final class GriffinDrive: ObservableObject {
         // the gesture is simply lost — which is the bug this feature was
         // written to fix, reappearing one restart later.
         sweepTrash()
+        // A save that was passed over goes up before any first look,
+        // which would otherwise judge the member's new bytes as a copy
+        // of the server's old file. A scan that finds work raises
+        // `pushing`, and the first looks then wait a cycle.
+        let arrived = listed.count > listedBefore || (projectsRead && !hadProjects)
+        if scanWanted || (unlistedWaiting && arrived) { scanAndPush() }
+        await checkUnchecked()
+        saveRecords()
+    }
+
+    private func saveRecords() {
+        guard recordsDirty else { return }
+        DriveRefresh.save(records, to: DriveRefresh.recordsURL)
+        recordsDirty = false
     }
 
     func start(projectId: Int, ticker: String?) {
@@ -210,7 +347,12 @@ final class GriffinDrive: ObservableObject {
     }
 
     private func scanAndPush() {
-        guard !pushing, !pulling else { return }
+        guard !pushing, !pulling else {
+            scanWanted = true
+            return
+        }
+        scanWanted = false
+        unlistedWaiting = false
         // The volume root, not one project's folder: a single watcher
         // covers every project and the first path segment says which.
         let base = GriffinVolume.mountPoint
@@ -220,7 +362,7 @@ final class GriffinDrive: ObservableObject {
         // when something else happened to be saved at the same moment.
         sweepTrash()
         let current = Self.walk(base)
-        let changed = current.filter { known[$0.key] != $0.value }
+        let changed = current.filter { known[$0.key] != $0.value && !incoming.contains($0.key) }
         guard !changed.isEmpty else { return }
         pushing = true
         status.pending = changed.count
@@ -237,14 +379,46 @@ final class GriffinDrive: ObservableObject {
                 // path WITHIN its project, and storing LISN/model/x.xlsx
                 // would nest every project inside itself on the next pull.
                 let segs = path.split(separator: "/").map(String.init)
-                guard segs.count >= 2, let pid = projectByTicker[segs[0].uppercased()] else {
-                    known[path] = size
+                guard segs.count >= 2 else { known[path] = size; continue }
+                guard let pid = projectByTicker[segs[0].uppercased()] else {
+                    // A folder that is no project is settled and never
+                    // asked about again. But before the list of projects
+                    // has been read once, every folder looks like that,
+                    // and a save made in the first seconds, or offline,
+                    // was marked done here and never sent.
+                    if projectsRead { known[path] = size } else { unlistedWaiting = true }
+                    continue
+                }
+                // Not before the project's rows are in hand. `known` is
+                // left alone, so the scan after the listing sees it again.
+                guard listed.contains(pid) else {
+                    unlistedWaiting = true
                     continue
                 }
                 let inProject = segs.dropFirst().joined(separator: "/")
+                // Read before the upload reads the bytes. If the file is
+                // saved again while it is going up, the copy on disk no
+                // longer looks like this, and the record below rightly
+                // reads as "changed here since".
+                let before = DriveRefresh.stat(url)
                 do {
-                    try await push(url: url, path: inProject, projectId: pid)
+                    let item = try await push(url: url, volumePath: path,
+                                              path: inProject, projectId: pid)
                     known[path] = size
+                    // The server now holds exactly these bytes, under a
+                    // stored file it has just named. Without this the
+                    // next pull would see a file it does not recognize
+                    // behind a copy that changed, and could never again
+                    // tell this copy was current.
+                    if let item, let before {
+                        records[path] = DriveRefresh.Record(item: item, matching: before)
+                    } else {
+                        records[path] = nil
+                    }
+                    unchecked[path] = nil
+                    leftAlone[path] = nil
+                    pushedAt[path] = Date()
+                    recordsDirty = true
                     done += 1
                 } catch {
                     status.error = "\(name): \(error.localizedDescription)"
@@ -253,23 +427,37 @@ final class GriffinDrive: ObservableObject {
             status.pending = 0
             if done > 0 { status.lastPush = "\(done) file\(done == 1 ? "" : "s") at \(Fmt.localStamp())" }
             pushing = false
+            saveRecords()
         }
     }
 
     /// New file → a new artifact. Known file → replace its bytes, so one
     /// spreadsheet stays one row however many times it is saved.
-    private func push(url: URL, path: String, projectId pid: Int) async throws {
-        if let id = remoteIdByPath[path] {
-            _ = try await API.shared.upload("/research/artifacts/\(id)/file", fileURL: url, fields: [:])
+    ///
+    /// Returns the stored file the server made of the upload, when its
+    /// answer names one.
+    ///
+    /// The artifact is looked up by the path ON THE VOLUME, among file
+    /// artifacts only. Why both halves matter is on fileIdByVolumePath.
+    private func push(url: URL, volumePath: String, path: String,
+                      projectId pid: Int) async throws -> String? {
+        struct Made: Decodable { let id: Int?; let fileRef: String? }
+        if let id = fileIdByVolumePath[volumePath] {
+            let data = try await API.shared.upload("/research/artifacts/\(id)/file", fileURL: url, fields: [:])
+            let made = try? await API.shared.decode(Made.self, from: data)
+            return DocumentViewer.itemId(from: made?.fileRef)
         } else {
             let data = try await API.shared.upload(
                 "/research/projects/\(pid)/artifacts",
                 fileURL: url,
                 fields: ["title": path, "kind": Self.kind(for: url)])
-            struct Made: Decodable { let id: Int }
-            if let made = try? await API.shared.decode(Made.self, from: data) {
-                remoteIdByPath[path] = made.id
+            let made = try? await API.shared.decode(Made.self, from: data)
+            if let id = made?.id {
+                remoteIdByPath[path] = id
+                artifactIdByVolumePath[volumePath] = id
+                fileIdByVolumePath[volumePath] = id
             }
+            return DocumentViewer.itemId(from: made?.fileRef)
         }
     }
 
@@ -286,6 +474,34 @@ final class GriffinDrive: ObservableObject {
     /// Guessing wrong here does not render a stale row, it trashes
     /// somebody else's document.
     private var artifactIdByVolumePath: [String: Int] = [:]
+
+    /// The same key, for artifacts that ARE a file, and only those.
+    ///
+    /// A push replaces through this one. The map above also holds the
+    /// typed-in notes, so the Trash can find them, and a save of a
+    /// note's copy must make a new artifact beside the note, never
+    /// rewrite the note under its original byline. The title-keyed map
+    /// a push used to read kept that rule but forgot the project: two
+    /// projects each holding a "_README.md" shared one entry, and a
+    /// save in one could replace the file in the other.
+    private var fileIdByVolumePath: [String: Int] = [:]
+
+    /// Projects whose rows have been read since launch. Until then the
+    /// map above is empty for them, and a save would be filed as a new
+    /// document beside the one it is a save of.
+    private var listed: Set<Int> = []
+
+    /// A scan was passed over, because a push or a pull was running or
+    /// a project had not been listed yet. No second file event comes
+    /// for a save that was passed over, so the end of the next pull
+    /// runs the scan that event would have run.
+    private var scanWanted = false
+
+    /// A save is waiting for its project to be listed, or for the
+    /// list of projects itself. Scanning again changes nothing until
+    /// one of those arrives, so this alone does not ask for a scan.
+    private var unlistedWaiting = false
+    private var projectsRead = false
 
     /// Disk names that extend a bare artifact title with a sniffed
     /// extension ("Reports/Anglo" → "Reports/Anglo.pdf"), keyed by the
@@ -355,8 +571,10 @@ final class GriffinDrive: ObservableObject {
             struct Row: Decodable {
                 let id: Int; let title: String; let fileRef: String?
                 let body: String?
+                let updatedAt: String?
             }
         }
+        let asked = Date()
         guard let data = try? await API.shared.get("/research/projects/\(pid)"),
               let w = try? await API.shared.decode(Wrap.self, from: data) else { return false }
 
@@ -368,6 +586,71 @@ final class GriffinDrive: ObservableObject {
         // milliseconds and means opening the volume shows the whole
         // project immediately, with files filling in underneath.
         var wanted: [(row: Wrap.Row, item: String, dest: URL)] = []
+        // A file already on the drive used to end the conversation.
+        // Now it is asked one more thing: is it still a copy of the file
+        // the server holds? With a record that needs no request. With
+        // none, it joins the queue for a first look.
+        var stale: [Stale] = []
+        var leftOpen = false
+        var raced = false
+        // The soonest of the reasons to look again wins.
+        func again(in seconds: TimeInterval) {
+            let due = Date().addingTimeInterval(seconds)
+            lookAgain[pid] = min(lookAgain[pid] ?? due, due)
+        }
+        func settleWaits() {
+            if raced { again(in: 8) }
+            if leftOpen {
+                let n = openWaits[pid, default: 0]
+                again(in: min(300, 60 * pow(2, Double(n))))
+                openWaits[pid] = n + 1
+            } else {
+                openWaits[pid] = nil
+            }
+        }
+        func consider(item: String, onDisk: URL, diskName: String, rowUpdated: String?,
+                      arrivedBefore: Double? = nil) {
+            let volKey = "\(base.lastPathComponent)/\(diskName)"
+            guard let local = DriveRefresh.stat(onDisk) else { return }
+            guard let record = records[volKey] else {
+                let held = unchecked[volKey]
+                let before = arrivedBefore ?? held?.arrivedBefore
+                let arrived = before.map { max(local.mtime, $0) } ?? local.arrived
+                let touched = DriveRefresh.date(rowUpdated).map {
+                    $0.timeIntervalSince1970 > arrived + DriveRefresh.slack
+                } ?? true
+                // The same stored file as last asked about keeps its
+                // place and its wait. A new one starts the question over.
+                if held?.item != item, leftAlone[volKey] != item {
+                    unchecked[volKey] = Unchecked(item: item, url: onDisk, suspect: touched,
+                                                  arrivedBefore: before, fresh: held?.fresh)
+                }
+                return
+            }
+            switch DriveRefresh.decide(record: record, serverItem: item, local: local) {
+            case .current, .keep:
+                break
+            case .replace:
+                if let sent = pushedAt[volKey], sent >= asked {
+                    // This listing left the server before our upload
+                    // reached it. The file it names is the one the
+                    // upload replaced, not a newer one.
+                    raced = true
+                } else if DriveRefresh.isOpenInOffice(onDisk) {
+                    leftOpen = true
+                } else {
+                    stale.append(Stale(volKey: volKey, item: item, dest: onDisk, was: local))
+                }
+            }
+        }
+        // Two rows with one title are one file on the drive. Asked of
+        // each row in turn, "is the copy yours?" is answered no by the
+        // other one every time, and the copy would be swapped back and
+        // forth on every pull. One row owns the file: the newest.
+        let owner = DriveRefresh.owners(of: (w.artifacts ?? []).compactMap { row in
+            DocumentViewer.itemId(from: row.fileRef) == nil
+                ? nil : DriveRefresh.Titled(id: row.id, title: row.title, updated: row.updatedAt)
+        })
         for row in w.artifacts ?? [] {
             guard let item = DocumentViewer.itemId(from: row.fileRef) else {
                 // An artifact with no file is not an artifact with no
@@ -408,12 +691,17 @@ final class GriffinDrive: ObservableObject {
                 }
                 continue
             }
+            guard owner[row.title] == row.id else { continue }
             remoteIdByPath[row.title] = row.id
             artifactIdByVolumePath["\(base.lastPathComponent)/\(row.title)"] = row.id
+            fileIdByVolumePath["\(base.lastPathComponent)/\(row.title)"] = row.id
             let dest = base.appendingPathComponent(row.title)
             try? FileManager.default.createDirectory(
                 at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: dest.path) {
+                var onDisk = dest
+                var onDiskName = row.title
+                var arrivedBefore: Double? = nil
                 // Heal an earlier pull that materialized a bare title:
                 // read the head, name the file by its bytes, once. The
                 // SIG reports sat as "?" icons for exactly this reason.
@@ -422,6 +710,7 @@ final class GriffinDrive: ObservableObject {
                    let head = try? fh.read(upToCount: 4096),
                    let ext = Self.sniffExtension(head) {
                     try? fh.close()
+                    let was = DriveRefresh.stat(dest)?.arrived
                     let newDest = dest.appendingPathExtension(ext)
                     if !FileManager.default.fileExists(atPath: newDest.path),
                        (try? FileManager.default.moveItem(at: dest, to: newDest)) != nil {
@@ -431,13 +720,23 @@ final class GriffinDrive: ObservableObject {
                         addExtended(diskName, for: base.lastPathComponent)
                         remoteIdByPath[diskName] = row.id
                         artifactIdByVolumePath[volNew] = row.id
+                        fileIdByVolumePath[volNew] = row.id
                         if let sz = known.removeValue(forKey: volOld) {
                             known[volNew] = sz
                         }
+                        if let r = records.removeValue(forKey: volOld) {
+                            records[volNew] = r
+                            recordsDirty = true
+                        }
+                        onDisk = newDest
+                        onDiskName = diskName
+                        arrivedBefore = was
                     }
                 } else {
                     // fh may be open with no sniffable head; close it.
                 }
+                consider(item: item, onDisk: onDisk, diskName: onDiskName,
+                         rowUpdated: row.updatedAt, arrivedBefore: arrivedBefore)
                 continue
             }
             // A bare title may live on disk under a sniffed extension
@@ -452,6 +751,11 @@ final class GriffinDrive: ObservableObject {
                     addExtended("\(row.title).\(ext)", for: base.lastPathComponent)
                     remoteIdByPath["\(row.title).\(ext)"] = row.id
                     artifactIdByVolumePath[extended] = row.id
+                    fileIdByVolumePath[extended] = row.id
+                    consider(item: item,
+                             onDisk: URL(fileURLWithPath: dest.path + "." + ext),
+                             diskName: "\(row.title).\(ext)",
+                             rowUpdated: row.updatedAt)
                     continue
                 }
             }
@@ -472,10 +776,14 @@ final class GriffinDrive: ObservableObject {
         // swept and failed again, identically, forever. That is how the
         // CHRW project lost "3 Regulatory" and "4 Company filings", and
         // why they stayed lost.
+        listed.insert(pid)
         let titles = Set((w.artifacts ?? []).map(\.title)).union(extendedNames(for: base.lastPathComponent))
         let awaiting = Self.awaitingDirectories(for: wanted.map { $0.dest }, under: base)
         reconcile(base: base, against: titles, awaiting: awaiting)
-        guard !wanted.isEmpty else { return true }
+        guard !wanted.isEmpty || !stale.isEmpty else {
+            settleWaits()
+            return true
+        }
 
         status.pending = wanted.count
         // Six at a time. Each fetch is our API waking OneDrive, so serial
@@ -483,7 +791,7 @@ final class GriffinDrive: ObservableObject {
         // open two hundred sockets and have Render rate-limit us.
         var pulled = 0
         var index = 0
-        await withTaskGroup(of: (String, String, Int, Int)?.self) { group in
+        await withTaskGroup(of: (String, String, Int, Int, String)?.self) { group in
             func submit() {
                 guard index < wanted.count else { return }
                 let job = wanted[index]
@@ -512,14 +820,14 @@ final class GriffinDrive: ObservableObject {
                             diskName = "\(job.row.title).\(ext)"
                         }
                         try bytes.write(to: dest, options: .atomic)
-                        return (job.row.title, diskName, bytes.count, job.row.id)
+                        return (job.row.title, diskName, bytes.count, job.row.id, job.item)
                     } catch { return nil }
                 }
             }
             pulling = true
             for _ in 0..<min(6, wanted.count) { submit() }
             while let done = await group.next() {
-                if let (title, diskName, size, rowId) = done {
+                if let (title, diskName, size, rowId, item) = done {
                     // Recorded before the watcher can see it, or our own
                     // download is read back as a local edit and pushed
                     // straight up again. Volume-relative, matching what
@@ -527,6 +835,18 @@ final class GriffinDrive: ObservableObject {
                     // matched, so every pull re-uploaded its own
                     // downloads and churned the whole club's sync.
                     known["\(base.lastPathComponent)/\(diskName)"] = size
+                    // Not yet remembered as a clean copy of this stored
+                    // file. That waits for the first look, which asks
+                    // the storage how long the file is: a download that
+                    // stopped early reports success like any other, and
+                    // a record written here would vouch for it for good.
+                    let key = "\(base.lastPathComponent)/\(diskName)"
+                    let landed = base.appendingPathComponent(diskName)
+                    if records.removeValue(forKey: key) != nil { recordsDirty = true }
+                    leftAlone[key] = nil
+                    unchecked[key] = Unchecked(
+                        item: item, url: landed, suspect: false,
+                        fresh: DriveRefresh.stat(landed).map { Fresh(wrote: $0, item: item) })
                     if diskName != title {
                         // The alias set is what keeps reconcile's hands
                         // off the extended name, and the id maps are
@@ -535,6 +855,7 @@ final class GriffinDrive: ObservableObject {
                         addExtended(diskName, for: base.lastPathComponent)
                         remoteIdByPath[diskName] = rowId
                         artifactIdByVolumePath["\(base.lastPathComponent)/\(diskName)"] = rowId
+                        fileIdByVolumePath["\(base.lastPathComponent)/\(diskName)"] = rowId
                     }
                     pulled += 1
                     status.pending = max(0, wanted.count - pulled)
@@ -544,13 +865,77 @@ final class GriffinDrive: ObservableObject {
             pulling = false
         }
         status.pending = 0
-        if pulled > 0 { status.lastPull = "\(pulled) file\(pulled == 1 ? "" : "s") at \(Fmt.localStamp())" }
+        // Copies the server has outgrown, fetched after the new files.
+        // Each is checked again at the moment of the write; what may
+        // stop it there is set out on DriveRefresh.replace.
+        var refreshed = 0
+        var refreshMissed = 0
+        if !stale.isEmpty {
+            let kept = DriveRefresh.keptRoot
+            var next = 0
+            pulling = true
+            await withTaskGroup(of: (Stale, DriveRefresh.Outcome).self) { group in
+                func submit() {
+                    guard next < stale.count else { return }
+                    let job = stale[next]
+                    next += 1
+                    group.addTask {
+                        guard let bytes = await Self.fetchWhole(job.item, expecting: nil) else {
+                            return (job, .failed)
+                        }
+                        let keep = DriveRefresh.keptURL(root: kept, volumePath: job.volKey, at: Date())
+                        return (job, DriveRefresh.replace(at: job.dest, with: bytes,
+                                                          expecting: job.was, keepOldAt: keep))
+                    }
+                }
+                for _ in 0..<min(4, stale.count) { submit() }
+                while let (job, outcome) = await group.next() {
+                    switch outcome {
+                    case .replaced(let now):
+                        records[job.volKey] = DriveRefresh.Record(item: job.item, matching: now)
+                        known[job.volKey] = now.size
+                        recordsDirty = true
+                        // At once, not at the end of the pass. A quit
+                        // in between would leave new bytes under an old
+                        // record, which reads as a member's edit and is
+                        // then kept through every later version.
+                        saveRecords()
+                        refreshed += 1
+                    case .same(let now):
+                        records[job.volKey] = DriveRefresh.Record(item: job.item, matching: now)
+                        recordsDirty = true
+                    case .busy:
+                        leftOpen = true
+                    case .failed:
+                        refreshMissed += 1
+                    }
+                    submit()
+                }
+            }
+            pulling = false
+        }
+        settleWaits()
+        // A copy that could not be refreshed is not a pull that failed.
+        // Returning false here pulls the whole project again in eight
+        // seconds, and a refresh that cannot work (a kept copy that
+        // cannot be written, say) would then fetch the same file every
+        // eight seconds for as long as the app stayed open. Ten minutes,
+        // and the copy on disk is still the one the member had.
+        if refreshMissed > 0 { again(in: 600) }
+        if pulled > 0 || refreshed > 0 {
+            var parts: [String] = []
+            if pulled > 0 { parts.append("\(pulled) file\(pulled == 1 ? "" : "s")") }
+            if refreshed > 0 { parts.append("\(refreshed) updated") }
+            status.lastPull = "\(parts.joined(separator: ", ")) at \(Fmt.localStamp())"
+        }
         // Downloads that fail say so. Silence here is what let two
         // missing folders read as a filing decision for a day rather
         // than as the bug they were.
         let missed = wanted.count - pulled
         if missed > 0 {
             status.error = "\(missed) file\(missed == 1 ? "" : "s") did not download; the next sync retries"
+        } else if refreshMissed > 0 {
+            status.error = "\(refreshMissed) file\(refreshMissed == 1 ? "" : "s") could not be updated; trying again in ten minutes"
         }
         return missed == 0
     }
@@ -601,6 +986,7 @@ final class GriffinDrive: ObservableObject {
             guard modified < cutoff else { continue }
             if (try? FileManager.default.trashItem(at: url, resultingItemURL: nil)) != nil {
                 known[volKey] = nil
+                if records.removeValue(forKey: volKey) != nil { recordsDirty = true }
             }
         }
         // Directories a rename emptied. Only empty ones, only inside this
@@ -624,6 +1010,239 @@ final class GriffinDrive: ObservableObject {
         }
     }
 
+
+    // MARK: First look
+
+    /// What became of one copy that had no record.
+    private enum Checked: Sendable {
+        /// Settled, and this is what to remember. `replaced` says
+        /// whether new bytes went to disk, and `size` what is there now.
+        case settled(DriveRefresh.Record, replaced: Bool, size: Int)
+        /// Not settled, but may be in a minute: the copy is open, or
+        /// the server did not answer.
+        case retry
+        /// The server is rate limiting us.
+        case throttled
+        /// Nothing to go on, or the server refused. Asked again only
+        /// when the project is next pulled.
+        case leave
+    }
+
+    /// Give a few copies their first look.
+    ///
+    /// A copy with no record is one the drive cannot vouch for. It may
+    /// be current. It may be the first version of a file that has
+    /// changed ten times since. It may be an edit that never went up.
+    /// One small question to the server tells which, and only the
+    /// second kind is fetched.
+    private func checkUnchecked() async {
+        guard !checking, !unchecked.isEmpty, !pushing, !pulling else { return }
+        let now = Date()
+        if let until = firstLookPausedUntil, until > now { return }
+        let batch = unchecked
+            .filter { ($0.value.notBefore ?? .distantPast) <= now }
+            .sorted { $0.value.suspect && !$1.value.suspect }
+            .prefix(Self.checksPerCycle)
+            .map { ($0.key, $0.value) }
+        guard !batch.isEmpty else { return }
+        // pullAll runs from the poller and again whenever the app comes
+        // to the front, so two of these can overlap. One at a time, or
+        // the same copy is fetched and written twice.
+        checking = true
+        defer { checking = false }
+        let kept = DriveRefresh.keptRoot
+        var updated = 0
+        var throttled = false
+        for (volKey, _) in batch { incoming.insert(volKey) }
+        await withTaskGroup(of: (String, Checked).self) { group in
+            for (volKey, entry) in batch {
+                group.addTask {
+                    (volKey, await Self.firstLook(volKey: volKey, entry: entry, kept: kept))
+                }
+            }
+            let asked = Dictionary(uniqueKeysWithValues: batch.map { ($0.0, $0.1.item) })
+            for await (volKey, result) in group {
+                // An answer about a stored file the server has since
+                // replaced settles nothing about the new one.
+                let stillAsked = unchecked[volKey]?.item == asked[volKey]
+                switch result {
+                case .settled(let record, let replaced, let size):
+                    if replaced {
+                        known[volKey] = size
+                        updated += 1
+                    }
+                    guard stillAsked else { continue }
+                    unchecked[volKey] = nil
+                    records[volKey] = record
+                    recordsDirty = true
+                    if replaced { saveRecords() }
+                case .retry:
+                    guard stillAsked else { continue }
+                    let tries = unchecked[volKey]?.tries ?? 0
+                    unchecked[volKey]?.tries = tries + 1
+                    unchecked[volKey]?.notBefore =
+                        Date().addingTimeInterval(min(3600, 60 * pow(2, Double(tries))))
+                case .throttled:
+                    throttled = true
+                case .leave:
+                    if stillAsked {
+                        unchecked[volKey] = nil
+                        leftAlone[volKey] = asked[volKey]
+                    }
+                }
+            }
+        }
+        for (volKey, _) in batch { incoming.remove(volKey) }
+        if throttled { firstLookPausedUntil = Date().addingTimeInterval(60) }
+        if updated > 0 { status.lastPull = "\(updated) updated at \(Fmt.localStamp())" }
+        // A save that landed on one of these while it was held was
+        // passed over by the watcher, and no second event is coming for
+        // it. If a copy no longer has the size the watcher last dealt
+        // with, run the scan that event would have run.
+        let passedOver = batch.contains { volKey, entry in
+            guard let size = DriveRefresh.stat(entry.url)?.size else { return false }
+            return known[volKey] != size
+        }
+        if passedOver { scanAndPush() }
+    }
+
+    /// A stored file, and only if all of it arrived.
+    ///
+    /// The storage layer knows how long the file is. A download that is
+    /// any other length is not that file, and writing it over a
+    /// member's copy would trade a stale document for a broken one.
+    /// This is not hypothetical: five text files on one drive were
+    /// found cut to their first two fifths by a download that reported
+    /// success.
+    private nonisolated static func fetchWhole(_ item: String, expecting size: Int?) async -> Data? {
+        var expected = size
+        if expected == nil {
+            struct Info: Decodable { let size: Int? }
+            guard let data = try? await API.shared.get("/files/\(escape(item))/info"),
+                  let info = try? JSONDecoder().decode(Info.self, from: data) else { return nil }
+            expected = info.size
+        }
+        guard let expected,
+              let bytes = try? await API.shared.get("/files/\(escape(item))"),
+              bytes.count == expected else { return nil }
+        return bytes
+    }
+
+    /// Past this size a copy is not fetched just to see whether it is a
+    /// cut-off one. The cut-off copies found were text, and small.
+    private nonisolated static let cutOffCheckLimit = 25 * 1024 * 1024
+
+    /// Past this size, the same length is taken as the same file. A
+    /// big upload takes over a minute, so big files are exactly the
+    /// ones whose stored copy looks newer than the original, and
+    /// fetching each one back to compare would hold it all in memory.
+    private nonisolated static let compareLimit = 50 * 1024 * 1024
+
+    private nonisolated static func firstLook(volKey: String, entry: Unchecked,
+                                              kept: URL) async -> Checked {
+        guard let local = DriveRefresh.stat(entry.url) else { return .leave }
+        struct Info: Decodable { let size: Int?; let created: String? }
+        let info: Info
+        do {
+            let data = try await API.shared.get("/files/\(escape(entry.item))/info")
+            info = try JSONDecoder().decode(Info.self, from: data)
+        } catch API.Failure.rateLimited {
+            return .throttled
+        } catch API.Failure.http(let code, _) where (400..<500).contains(code) {
+            // Refused or gone. Asking again in a minute gets the same
+            // answer, every minute, for as long as the app is open.
+            return .leave
+        } catch {
+            return .retry
+        }
+        let item = entry.item
+        // Judged by when the copy really got here. What is checked at
+        // the moment of a write stays the disk's own reading.
+        var judged = local
+        if let before = entry.arrivedBefore { judged.arrived = max(local.mtime, before) }
+
+        func swap(in bytes: Data) -> Checked {
+            let keep = DriveRefresh.keptURL(root: kept, volumePath: volKey, at: Date())
+            switch DriveRefresh.replace(at: entry.url, with: bytes, expecting: local, keepOldAt: keep) {
+            case .same(let now):
+                return .settled(DriveRefresh.Record(item: item, matching: now),
+                                replaced: false, size: now.size)
+            case .replaced(let now):
+                return .settled(DriveRefresh.Record(item: item, matching: now),
+                                replaced: true, size: now.size)
+            case .busy, .failed:
+                return .retry
+            }
+        }
+
+        // Written by this run and untouched since. Then it is nobody's
+        // work, whatever the dates say and however big it is: either
+        // the download stopped early, or the server has stored another
+        // file since, and in both cases the server's file belongs here.
+        if let fresh = entry.fresh, fresh.wrote.size == local.size,
+           abs(fresh.wrote.mtime - local.mtime) < 0.01, let full = info.size {
+            if fresh.item == item, full == local.size {
+                return .settled(DriveRefresh.Record(item: item, matching: local),
+                                replaced: false, size: local.size)
+            }
+            guard let bytes = await fetchWhole(item, expecting: full) else { return .retry }
+            return swap(in: bytes)
+        }
+
+        let verdict = DriveRefresh.decide(serverSize: info.size,
+                                          serverCreated: DriveRefresh.date(info.created),
+                                          local: judged)
+        switch verdict {
+        case .adopt:
+            return .settled(DriveRefresh.Record(item: item, matching: local),
+                            replaced: false, size: local.size)
+        case .compare, .replace:
+            if verdict == .compare, local.size > compareLimit {
+                return .settled(DriveRefresh.Record(item: item, matching: local),
+                                replaced: false, size: local.size)
+            }
+            if DriveRefresh.isOpenInOffice(entry.url) { return .retry }
+            guard let bytes = await fetchWhole(item, expecting: info.size) else { return .retry }
+            return swap(in: bytes)
+        case .edited, .unknown:
+            // Not clearly older than the server's file and not the same
+            // as it. Usually an edit that never went up. Two other things
+            // look like that, and both leave a copy that was written in
+            // one go and never touched since, which is how a download
+            // lands and not how a document somebody worked on looks.
+            //
+            // One is a download that stopped part way: the copy is then
+            // exactly the first part of the server's file. The other is
+            // a copy fetched seconds before its author saved again: too
+            // close to call by the clock alone, but an untouched copy
+            // that arrived before the server's file was stored cannot
+            // be newer than it.
+            //
+            // A check that could not be made is made later. Settling the
+            // copy as an edit on a dropped connection would leave half a
+            // document, or yesterday's, in place for good.
+            if let full = info.size, full != local.size, DriveRefresh.writtenOnce(entry.url) {
+                let storedLater = verdict == .unknown
+                    && (DriveRefresh.date(info.created).map {
+                        $0.timeIntervalSince1970 > judged.arrived
+                    } ?? false)
+                let mayBeCutOff = full > local.size && full <= cutOffCheckLimit
+                if storedLater || mayBeCutOff {
+                    if DriveRefresh.isOpenInOffice(entry.url) { return .retry }
+                    guard let bytes = await fetchWhole(item, expecting: full) else { return .retry }
+                    if storedLater { return swap(in: bytes) }
+                    if let mine = try? Data(contentsOf: entry.url),
+                       DriveRefresh.isCutOff(mine, of: bytes) {
+                        return swap(in: bytes)
+                    }
+                }
+            }
+            if verdict == .edited {
+                return .settled(.edited(basedOn: item), replaced: false, size: local.size)
+            }
+            return .leave
+        }
+    }
 
     // MARK: The Trash
 
@@ -713,6 +1332,7 @@ final class GriffinDrive: ObservableObject {
         do {
             _ = try await API.shared.post("/research/artifacts/\(id)/trash", json: [:])
             artifactIdByVolumePath[volumePath] = nil
+            fileIdByVolumePath[volumePath] = nil
             // The title is the path within the project, which is the
             // volume path minus its ticker folder.
             let title = volumePath.split(separator: "/").dropFirst().joined(separator: "/")
