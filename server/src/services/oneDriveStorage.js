@@ -293,6 +293,29 @@ export async function uploadFile({ buffer, filename, contentType }) {
   throw new Error('Upload session finished without a final response');
 }
 
+// The length to pass on with a body we are relaying, or null when the
+// upstream length cannot be trusted to describe it.
+//
+// fetch decodes a compressed response before we ever see the bytes, but
+// leaves the headers as they arrived. So a gzip-encoded upstream reports
+// the size of the COMPRESSED body, and forwarding that number beside the
+// decoded bytes tells the caller to stop reading early. Nothing errors.
+// The caller holds a clean, well-formed first part of the file and no
+// way to know there was more.
+//
+// That is the shape of five text files found on a member's drive: each
+// an exact prefix of the stored file, each cut at roughly the size the
+// text compresses to, all written on the same day. Whether this is what
+// cut them is not proven, and it does not need to be for the rule to be
+// right: a length is only worth sending when it is the length of what
+// we send. Without one the response is chunked and arrives whole.
+export function passableLength(headers) {
+  const encoding = (headers.get('content-encoding') || '').trim().toLowerCase();
+  if (encoding && encoding !== 'identity') return null;
+  const length = headers.get('content-length');
+  return length && /^\d+$/.test(length) ? length : null;
+}
+
 // Stream a file from OneDrive to an Express response. Proxies the
 // Content-Type and Content-Disposition so the browser handles
 // inline preview / download correctly.
@@ -323,7 +346,7 @@ export async function streamDownload(itemId, res, options = {}) {
   }
   const ct = r.headers.get('content-type') || 'application/octet-stream';
   res.setHeader('Content-Type', ct);
-  const cl = r.headers.get('content-length');
+  const cl = passableLength(r.headers);
   if (cl) res.setHeader('Content-Length', cl);
   const upstreamCd = r.headers.get('content-disposition');
   const wantInline =
@@ -575,7 +598,7 @@ export async function streamPreview(itemId, res, meta = null) {
   }
 
   res.setHeader('Content-Type', plan.contentType);
-  const cl = r.headers.get('content-length');
+  const cl = passableLength(r.headers);
   if (cl) res.setHeader('Content-Length', cl);
   // Name the download after the source file so a "save" from inside the
   // browser's PDF viewer lands with a sensible filename. Converted docs
