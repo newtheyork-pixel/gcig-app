@@ -138,7 +138,7 @@ struct SecurityMenuPanel: View {
     /// belongs here, minus the menu itself — a menu offering to open
     /// itself is a rabbit hole, not a row.
     private var groups: [MenuGroup] {
-        MenuBuild.groups(Self.layout, from: Registry.all.filter {
+        MenuBuild.groups(Self.layout, from: Registry.listed.filter {
             $0.native && $0.requires == "ticker" && $0.id != "SMENU"
         })
     }
@@ -224,13 +224,13 @@ struct MainMenuPanel: View {
                               "PEER", "FIL", "MGMT", "INSDR", "SPLC"]),
         ("Portfolio & Club", ["PM", "MOVR", "MACRO", "ICLUSTER", "ORG"]),
         ("News & World",     ["TOP", "CN", "WX", "RDR"]),
-        ("Research",         ["RSCH", "BI", "NOTE", "ARCH"]),
+        ("Research",         ["RSCH", "SCRN", "BI", "NOTE", "ARCH"]),
         ("System",           ["HELP", "LAST"]),
     ]
 
     /// Everything native except MAIN itself.
     private var groups: [MenuGroup] {
-        MenuBuild.groups(Self.layout, from: Registry.all.filter {
+        MenuBuild.groups(Self.layout, from: Registry.listed.filter {
             $0.native && $0.id != "MAIN"
         })
     }
