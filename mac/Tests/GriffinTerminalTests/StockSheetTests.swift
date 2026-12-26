@@ -42,6 +42,73 @@ final class StockSheetTests: XCTestCase {
         XCTAssertNil(env.data.names[1].ret)
     }
 
+    /// What a name fails is worked out here from the document, so the
+    /// order and the words are pinned: the barrier first, and a name
+    /// nobody scored is said to be unscored, never to pass.
+    func testWhatANameFailsIsListedBarrierFirstAndUnscoredIsSaidApart() throws {
+        let doc = """
+        {"key":"criteria","data":{"names":[
+          {"t":"ZZZQ","name":"Made Up Co",
+           "growth":{"score":"flaw"},"returns":{"score":"pass"},
+           "barrier":{"score":"PROBLEM (too new)"},"other":["debt"],
+           "tests":[{"n":1,"name":"Earnings growth","rule":"10% a year","result":"pass","number":"Up 12%"},
+                    {"n":4,"name":"Debt","rule":"under 3x","result":"fail","number":"4.1x"},
+                    {"n":5,"name":"Barrier","rule":"reads as passing","result":"line","number":null},
+                    {"n":7,"name":"Mild cycles","rule":"5% or less","result":"none","number":null}],
+           "cases":[{"name":"Bear"},{"name":"Base","ret":8.0,"weight":50,"value":"$12","says":"Sales up 5%."}]},
+          {"t":"YYYQ","name":"Bare Co"}
+        ]}}
+        """
+        let names = try JSONDecoder().decode(StockSheet.Envelope.self, from: Data(doc.utf8)).data.names
+        let full = names[0]
+        XCTAssertEqual(full.qualityFails, [
+            StockSheet.Fail(tag: "PROBLEM", what: "Barrier", detail: "too new"),
+            StockSheet.Fail(tag: "FLAW", what: "Growth", detail: nil),
+            StockSheet.Fail(tag: "PROBLEM", what: "Debt", detail: nil),
+        ])
+        XCTAssertEqual(full.testFails, [
+            StockSheet.Fail(tag: "NOT MET", what: "4. Debt", detail: "4.1x"),
+            StockSheet.Fail(tag: "ON THE LINE", what: "5. Barrier", detail: nil),
+        ])
+        XCTAssertEqual(full.testsWithResult, 3)
+        XCTAssertEqual(full.unscored, [])
+        // A case with only a name is still a case, and the rest is read.
+        XCTAssertNil(full.cases?[0].ret)
+        XCTAssertEqual(full.cases?[1].weight, 50)
+        XCTAssertEqual(full.cases?[1].value, "$12")
+        XCTAssertEqual(full.cases?[1].says, "Sales up 5%.")
+
+        let bare = names[1]
+        XCTAssertEqual(bare.qualityFails, [])
+        XCTAssertEqual(bare.testFails, [])
+        XCTAssertEqual(bare.unscored, ["Barrier", "Growth", "Returns"])
+        XCTAssertEqual(bare.testsWithResult, 0)
+    }
+
+    /// SCRN answers when typed and is listed only for an account the
+    /// server has let in, so nobody else is shown that it exists.
+    func testTheStocksFunctionIsUnlistedUntilTheServerLetsTheAccountIn() {
+        let fn = Registry.function("SCRN")
+        XCTAssertEqual(fn?.id, StocksPanel.functionID)
+        XCTAssertEqual(Registry.function("STOCKS")?.id, "SCRN")
+        XCTAssertEqual(fn?.native, true)
+        XCTAssertEqual(fn?.unlisted, true)
+        XCTAssertEqual(Parser.parse("scrn")?.function, "SCRN")
+        XCTAssertNil(Parser.parse("scrn")?.ticker)
+
+        let was = Unlisted.opened("SCRN")
+        defer { Unlisted.set("SCRN", opened: was) }
+        Unlisted.set("SCRN", opened: false)
+        XCTAssertFalse(Registry.listed.contains { $0.id == "SCRN" })
+        Unlisted.set("SCRN", opened: true)
+        XCTAssertTrue(Registry.listed.contains { $0.id == "SCRN" })
+        // A change of person forgets it.
+        Unlisted.forgetAll()
+        XCTAssertFalse(Registry.listed.contains { $0.id == "SCRN" })
+        // Nothing else drops out of the lists.
+        XCTAssertEqual(Registry.listed.count, Registry.all.count - 1)
+    }
+
     func testAScoreIsColouredByWhatItSaysNotByItsLength() {
         XCTAssertEqual(SheetStyle.test("pass").word, "met")
         XCTAssertEqual(SheetStyle.test("fail").word, "not met")

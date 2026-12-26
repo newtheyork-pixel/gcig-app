@@ -346,7 +346,7 @@ private struct CommandBarView: View {
             if label.contains(q) { return 20 }
             return -1
         }
-        return Registry.all
+        return Registry.listed
             .map { ($0, score($0)) }
             .filter { $0.1 >= 0 }
             .sorted { $0.1 > $1.1 }

@@ -41,8 +41,25 @@ struct StockSheet: Decodable {
 
     struct Case: Decodable, Identifiable {
         let name: String
-        let ret: Double
+        /// Percent a year in this case.
+        let ret: Double?
+        /// The weight the case carries, in percent, when it is on file.
+        let weight: Double?
+        /// What a share is worth at the end of the case, as text.
+        let value: String?
+        /// One line on what the case assumes.
+        let says: String?
         var id: String { name }
+    }
+
+    /// One thing a name fails, as the screen lists it.
+    struct Fail: Identifiable, Equatable {
+        /// PROBLEM, FLAW, NOT MET or ON THE LINE.
+        let tag: String
+        let what: String
+        /// The filed number for a test, or what kind of problem it is.
+        let detail: String?
+        var id: String { tag + " " + what }
     }
 
     struct Row: Decodable, Identifiable {
@@ -93,6 +110,50 @@ struct StockSheet: Decodable {
 
         /// "6 of 8", or that there is no count.
         var testsLine: String { count8.map { "\($0) of 8" } ?? "n/a" }
+
+        /// The three readings in the order they weigh: the barrier
+        /// first, because a failed barrier is always a problem.
+        private var readings: [(String, Scored?)] {
+            [("Barrier", barrier), ("Growth", growth), ("Returns", returns)]
+        }
+
+        /// What sets the return the name must offer and is not a pass:
+        /// the three readings, then the other problems.
+        var qualityFails: [Fail] {
+            var out: [Fail] = []
+            for (what, s) in readings {
+                guard let score = s?.score else { continue }
+                if score.hasPrefix("PROBLEM") {
+                    let kind = score.dropFirst("PROBLEM".count)
+                        .trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
+                    out.append(Fail(tag: "PROBLEM", what: what, detail: kind.isEmpty ? nil : kind))
+                } else if score == "flaw" {
+                    out.append(Fail(tag: "FLAW", what: what, detail: nil))
+                }
+            }
+            for o in other ?? [] {
+                out.append(Fail(tag: "PROBLEM", what: o.prefix(1).uppercased() + o.dropFirst(), detail: nil))
+            }
+            return out
+        }
+
+        /// Growth, returns or barrier with no score on file. Said apart,
+        /// so a name nobody scored is never read as a name that passes.
+        var unscored: [String] { readings.filter { $0.1?.score == nil }.map { $0.0 } }
+
+        /// The eight tests that are not met, or sit on the line.
+        var testFails: [Fail] {
+            (tests ?? []).compactMap { t in
+                switch t.result {
+                case "fail": return Fail(tag: "NOT MET", what: "\(t.n). \(t.name)", detail: t.number)
+                case "line": return Fail(tag: "ON THE LINE", what: "\(t.n). \(t.name)", detail: t.number)
+                default: return nil
+                }
+            }
+        }
+
+        /// How many of the eight tests have a result on file.
+        var testsWithResult: Int { (tests ?? []).filter { $0.result != "none" }.count }
     }
 
     struct Envelope: Decodable {
@@ -147,6 +208,9 @@ struct StocksSheetView: View {
     /// The research project for a ticker, when there is one to open.
     var projectFor: (String) -> Int? = { _ in nil }
     var openProject: (Int) -> Void = { _ in }
+    /// Opens the research on a ticker, where the screen is not inside
+    /// RSCH already and so has no project list to look in.
+    var research: ((String) -> Void)? = nil
 
     enum Sort: String, CaseIterable {
         case ret = "RETURN", tests = "TESTS MET", gap = "CLOSEST TO BUY", name = "NAME"
@@ -165,6 +229,11 @@ struct StocksSheetView: View {
                     Spacer()
                     if let id = projectFor(row.t) {
                         Button("Open research project") { openProject(id) }
+                            .buttonStyle(TermButtonStyle())
+                    } else if let research, Parser.looksLikeTicker(row.t) {
+                        // A ticker the command line cannot read, such
+                        // as a number, gets no button.
+                        Button("\(row.t) RSCH") { research(row.t) }
                             .buttonStyle(TermButtonStyle())
                     }
                 }
@@ -261,7 +330,7 @@ struct StocksSheetView: View {
                 }
             }
             Divider().overlay(Term.border)
-            Text("\(sheet.names.count) stocks. Click one for the criteria it meets and why. Prices: \(sheet.prices ?? "date not on file")\(sheet.built.map { " Built \($0)." } ?? "")")
+            Text("\(sheet.names.count) stocks. Click one for where it fails and its bear, base and bull cases. Prices: \(sheet.prices ?? "date not on file")\(sheet.built.map { " Built \($0)." } ?? "")")
                 .font(Term.mono(9)).foregroundStyle(Term.fgMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10).padding(.vertical, 4)
@@ -423,6 +492,63 @@ struct StockDetailBody: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Term.border).frame(height: 1) }
     }
 
+    private func failRow(_ f: StockSheet.Fail) -> some View {
+        let color: Color = f.tag == "FLAW" ? Term.orange : f.tag == "ON THE LINE" ? Term.amber : Term.negative
+        return HStack(alignment: .top, spacing: 10) {
+            Text(f.tag).font(Term.mono(10, weight: .bold)).foregroundStyle(color)
+                .frame(width: 128, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(f.what).font(Term.mono(11, weight: .bold)).foregroundStyle(Term.white)
+                if let d = f.detail, !d.isEmpty { body(d) }
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    /// Everything the name fails, in one place, before the reasons.
+    /// It says what is not scored too: a name with no score on file
+    /// must not read as a name with nothing wrong.
+    @ViewBuilder private var failsBlock: some View {
+        let quality = row.qualityFails
+        let unscored = row.unscored
+        label("QUALITY, WHICH SETS THE RETURN IT NEEDS")
+        if quality.isEmpty {
+            if unscored.count == 3 {
+                body("Not scored.", Term.fgMuted)
+            } else {
+                body(unscored.isEmpty ? "Nothing fails: barrier, growth and returns pass, with no other problem."
+                                      : "Nothing scored fails.",
+                     unscored.isEmpty ? Term.positive : Term.fgDim)
+            }
+        } else {
+            ForEach(quality) { failRow($0) }
+        }
+        if !unscored.isEmpty && unscored.count < 3 {
+            body("No score on file: \(unscored.joined(separator: ", ")).", Term.fgMuted)
+        }
+
+        let tests = row.testFails
+        let scored = row.testsWithResult
+        label("THE EIGHT TESTS").padding(.top, 6)
+        if scored == 0 {
+            body("No test has a result on file.", Term.fgMuted)
+        } else if tests.isEmpty {
+            body(scored == 8 ? "All eight are met." : "None of the \(scored) with a result fails.",
+                 scored == 8 ? Term.positive : Term.fgDim)
+        } else {
+            ForEach(tests) { failRow($0) }
+        }
+        if scored > 0 && scored < 8 {
+            body("\(8 - scored) of the eight \(8 - scored == 1 ? "has" : "have") no result on file.", Term.fgMuted)
+        }
+    }
+
+    private func caseNote(_ c: StockSheet.Case) -> String? {
+        let parts = [c.weight.map { "weight \(Int($0.rounded()))%" }, c.value.map { "worth \($0)" }]
+            .compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var testsTitle: String {
         row.count8.map { "The eight tests · \($0) of 8 met" } ?? "The eight tests · no count on file"
     }
@@ -472,18 +598,6 @@ struct StockDetailBody: View {
                     stat("BUY AT OR BELOW", row.buyText ?? "none", Term.white,
                          note: row.buy != nil ? row.buyVs.map { "\(SheetStyle.signed($0)) from the price" } : nil)
                 }
-                if let cases = row.cases, !cases.isEmpty {
-                    HStack(spacing: 14) {
-                        label("CASES, A YEAR")
-                        ForEach(cases) { c in
-                            HStack(spacing: 4) {
-                                Text(c.name).font(Term.mono(10)).foregroundStyle(Term.fgDim)
-                                Text(SheetStyle.signed(c.ret)).font(Term.mono(10, weight: .bold))
-                                    .foregroundStyle(c.ret >= 0 ? Term.positive : Term.negative)
-                            }
-                        }
-                    }
-                }
                 if let src = row.source {
                     Text("Number from: \(src). \((row.priceNote ?? prices).map { "Prices: \($0)" } ?? "")")
                         .font(Term.mono(9)).foregroundStyle(Term.fgMuted)
@@ -492,11 +606,18 @@ struct StockDetailBody: View {
             }
 
             VStack(alignment: .leading, spacing: 0) {
+                SectionLabel(text: "Where it fails").padding(.bottom, 3)
+                failsBlock
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
                 SectionLabel(text: qualityTitle)
                     .padding(.bottom, 2)
+                // The barrier first: it weighs most, and a failed one
+                // is always a problem.
+                quality("Barrier", row.barrier, quoted: row.barrier?.why != nil && row.barrier?.ours != true)
                 quality("Growth", row.growth)
                 quality("Returns", row.returns)
-                quality("Barrier", row.barrier, quoted: row.barrier?.why != nil && row.barrier?.ours != true)
                 HStack(alignment: .top, spacing: 10) {
                     let other = row.other ?? []
                     Text(other.isEmpty ? "NONE" : other.joined(separator: ", ").uppercased())
@@ -541,6 +662,27 @@ struct StockDetailBody: View {
                 VStack(alignment: .leading, spacing: 3) {
                     SectionLabel(text: "Where it could be wrong")
                     body(doubt)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                SectionLabel(text: "The cases · return a year")
+                if let cases = row.cases, !cases.isEmpty {
+                    HStack(alignment: .top, spacing: 18) {
+                        ForEach(cases) { c in
+                            stat(c.name.uppercased(), SheetStyle.signed(c.ret),
+                                 c.ret.map { $0 >= 0 ? Term.positive : Term.negative } ?? Term.fgMuted,
+                                 note: caseNote(c))
+                        }
+                        stat("ALL CASES WEIGHED", SheetStyle.signed(row.ret),
+                             (row.ret ?? 0) >= 0 ? Term.positive : Term.negative, note: "the return at the top")
+                    }
+                    ForEach(cases.filter { !($0.says ?? "").isEmpty }) { c in
+                        body("\(c.name): \(c.says ?? "")")
+                    }
+                } else {
+                    body("No case returns on file for this name.\(row.source.map { " Its return is from: \($0)." } ?? "")",
+                         Term.fgMuted)
                 }
             }
         }

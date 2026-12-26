@@ -155,7 +155,7 @@ struct TabStrip: View {
     private var functionMenu: some View {
         let current = ws.panes.first { $0.id == ws.focusedID }?.function
         return Menu {
-            ForEach(Registry.all.filter { $0.native }, id: \.id) { fn in
+            ForEach(Registry.listed.filter { $0.native }, id: \.id) { fn in
                 Button("\(fn.id)  \(fn.label)") {
                     if let id = ws.focusedID { ws.retarget(id, fn: fn.id) }
                 }

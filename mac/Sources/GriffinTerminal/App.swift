@@ -247,6 +247,8 @@ final class Session: ObservableObject {
     private static let rememberKey = "griffin.lastKnownUser"
 
     private static func remember(_ me: API.Me?) {
+        // What one person was let into is not shown to the next.
+        if me?.id != remembered()?.id { Unlisted.forgetAll() }
         guard let me else {
             UserDefaults.standard.removeObject(forKey: rememberKey)
             return
