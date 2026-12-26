@@ -410,11 +410,35 @@ router.get('/:itemId/inline', async (req, res) => {
   }
 });
 
-// Metadata — filename + size, for rendering file chips in the UI.
+// What the info route says about one stored file.
+//
+// `created` is when this stored file was written, and it is the one
+// trustworthy answer to "which copy is newer". An artifact's updatedAt
+// moves when its text is extracted or its title is changed, so the Mac
+// drive, holding a copy on disk and nothing to compare it with but
+// that, would read hundreds of untouched files as changed. Every
+// upload is stored as a new item (conflictBehavior=rename), so an
+// item's creation time is the time of that version and never moves.
+//
+// Null rather than absent when storage gives no time: the drive treats
+// "unknown" as a reason to leave a member's copy alone, and a missing
+// key would look the same as an old server that never sent one.
+export function fileInfo(m) {
+  return {
+    id: m.id,
+    name: m.name,
+    size: m.size,
+    webUrl: m.webUrl,
+    created: m.createdDateTime || null,
+  };
+}
+
+// Metadata: filename, size and age, for file chips in the UI and for
+// the Mac drive to tell a current copy from a stale one.
 router.get('/:itemId/info', verifyJwt, notPrivate, async (req, res) => {
   try {
     const m = await getMetadata(req.params.itemId);
-    res.json({ id: m.id, name: m.name, size: m.size, webUrl: m.webUrl });
+    res.json(fileInfo(m));
   } catch (err) {
     if (err.code === 'NOT_AUTHORIZED') {
       return res.status(503).json({ error: 'OneDrive not connected' });
