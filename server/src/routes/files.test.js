@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadHandler } from './files.js';
+import { downloadHandler, fileInfo } from './files.js';
 
 // The repo carries no route-test/HTTP harness or supertest; every suite
 // drives the exported handler directly with a fake req/res and an
@@ -246,4 +246,34 @@ test('GET /:itemId: generic service rejection before headers → 502, no throw',
   // code AND that it's well under a 500 catch-fire.
   assert.equal(res.statusCode, 502);
   assert.equal(res.body.error, 'graph down');
+});
+
+// The info route is how the Mac drive tells a current copy of a file
+// from a stale one without downloading it: the size, and when the
+// stored file was written. Pinned because a renamed key here is silent
+// on the other side, where every field is optional and a missing time
+// reads as "leave the member's copy alone".
+test('info carries the size and when the stored file was written', () => {
+  const out = fileInfo({
+    id: 'ITEM!1',
+    name: 'report.docx',
+    size: 15660,
+    webUrl: 'https://example.invalid/report.docx',
+    createdDateTime: '2026-12-25T20:16:14Z',
+    lastModifiedDateTime: '2026-12-25T20:16:15Z',
+    parentReference: { path: '/drive/root:/uploads' },
+  });
+  assert.deepEqual(out, {
+    id: 'ITEM!1',
+    name: 'report.docx',
+    size: 15660,
+    webUrl: 'https://example.invalid/report.docx',
+    created: '2026-12-25T20:16:14Z',
+  });
+});
+
+test('info says null when storage gives no creation time', () => {
+  const out = fileInfo({ id: 'ITEM!2', name: 'a.pdf', size: 1 });
+  assert.equal(out.created, null);
+  assert.ok('created' in out);
 });
