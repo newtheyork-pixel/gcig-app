@@ -7,8 +7,8 @@ import SwiftUI
 // concluding they misremembered the code.
 struct HelpPanel: View {
     var body: some View {
-        let native = Registry.all.filter(\.native)
-        let web = Registry.all.filter { !$0.native }
+        let native = Registry.listed.filter(\.native)
+        let web = Registry.listed.filter { !$0.native }
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {

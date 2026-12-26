@@ -68,6 +68,7 @@ struct ResearchPanel: View {
               let env = try? await API.shared.decode(StockSheet.Envelope.self, from: data)
         else { return }
         sheet = env.data
+        Unlisted.set(StocksPanel.functionID, opened: true)
     }
 
     /// A pile heading. Shown only when there are two piles to tell

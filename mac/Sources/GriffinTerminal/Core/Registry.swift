@@ -23,8 +23,35 @@ struct TerminalFunction: Identifiable, Equatable {
     /// stranger — which is exactly what happened (ALRT parsed as a
     /// security and DES tried to price it).
     var planned: Bool = false
+    /// Answers when typed, and stays out of HELP, the menus and the
+    /// pickers until the server has let this account open it. For a
+    /// screen the server keeps for one person: nobody else should be
+    /// shown that it exists.
+    var unlisted: Bool = false
 
     static func == (a: TerminalFunction, b: TerminalFunction) -> Bool { a.id == b.id }
+}
+
+/// Which unlisted functions this account has been let into.
+///
+/// Set when the server answers with the screen, cleared when it says
+/// there is no such thing, and cleared when the signed-in person
+/// changes. It only decides what the lists show. The server decides
+/// who may read the screen, every time.
+enum Unlisted {
+    private static func key(_ id: String) -> String { "griffin.unlisted.\(id)" }
+
+    static func opened(_ id: String) -> Bool {
+        UserDefaults.standard.bool(forKey: key(id))
+    }
+
+    static func set(_ id: String, opened: Bool) {
+        UserDefaults.standard.set(opened, forKey: key(id))
+    }
+
+    static func forgetAll() {
+        for f in Registry.all where f.unlisted { set(f.id, opened: false) }
+    }
 }
 
 enum Registry {
@@ -58,6 +85,9 @@ enum Registry {
         .init(id: "RSCH", aliases: ["FLD"], label: "Research",
               help: "Everything on one name: brief and questions, outreach, interviews, valuation, claim ledger.",
               width: 900, height: 700, native: true),
+        .init(id: "SCRN", aliases: ["STOCKS"], label: "All Stocks",
+              help: "Every company looked at: return a year, criteria met, where it fails, and the bear, base and bull cases.",
+              width: 1040, height: 700, native: true, unlisted: true),
         .init(id: "CHK", aliases: ["CALL"], label: "Channel Check",
               help: "Ring stores from the desk: the queue, the disclosure to read, the outcome, and the transcript.",
               width: 1000, height: 700, native: true),
@@ -150,6 +180,12 @@ enum Registry {
     }()
 
     static let ids: Set<String> = Set(byID.keys)
+
+    /// What HELP, the menus and the pickers show: everything, less the
+    /// unlisted functions this account has not been let into.
+    static var listed: [TerminalFunction] {
+        all.filter { !$0.unlisted || Unlisted.opened($0.id) }
+    }
 
     static func function(_ id: String) -> TerminalFunction? {
         byID[id.uppercased()]

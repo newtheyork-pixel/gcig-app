@@ -85,7 +85,7 @@ struct PopoutWindow: View {
             Spacer()
 
             Menu {
-                ForEach(Registry.all.filter(\.native)) { f in
+                ForEach(Registry.listed.filter(\.native)) { f in
                     Button("\(f.id) · \(f.label)") { switchTo(f) }
                 }
             } label: {

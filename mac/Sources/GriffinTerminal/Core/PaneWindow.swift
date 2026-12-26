@@ -142,7 +142,7 @@ struct PaneWindow: View {
             // Function switcher: same pane, same ticker, different
             // function — the web titlebar's dropdown.
             Menu {
-                ForEach(Registry.all.filter(\.native)) { f in
+                ForEach(Registry.listed.filter(\.native)) { f in
                     Button("\(f.id) · \(f.label)") {
                         ws.switchFunction(pane.id, to: f.id)
                     }
@@ -368,6 +368,7 @@ struct PanelRouter: View {
         case "TOP":  TopNewsPanel()
         case "INBX", "INBOX": InboxPanel()
         case "RSCH", "FLD": ResearchPanel(ticker: ticker, paneID: paneID)
+        case "SCRN", "STOCKS": StocksPanel()
         case "CHK", "CALL": ChannelCheckPanel(ticker: ticker)
         case "FAC":  FacilitiesPanel(ticker: ticker ?? "")
         case "WL":   WatchlistPanel()
