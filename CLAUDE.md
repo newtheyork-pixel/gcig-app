@@ -175,6 +175,16 @@ Rules, each one paid for:
   `.refreshOnForeground` refetches when the app returns after a real
   absence. There was no scene-phase handling at all, which is how the
   book stayed on morning prices all afternoon under a chip saying "Live".
+- **Browser sign-in is a system sheet, not a trip to Safari.**
+  `WebSignIn` wraps `ASWebAuthenticationSession` around `/native-auth`
+  with the `griffin-terminal` scheme; the website is unchanged. Apple's
+  guidance says linking out to the default browser to sign in "provides
+  a poor user experience and isn't appropriate", and a callback handed
+  to the session cannot be claimed by another app that registered the
+  same scheme. `onOpenURL` stays as the fallback, and both read the code
+  through `Session.handoffCode(in:)`. The system's consent prompt names
+  the app by `CFBundleName`, which is why Info.plist spells it "Griffin
+  Fund" and not the target name.
 - **The token is keychain-only, `WhenUnlockedThisDeviceOnly`.** Nothing
   reads it while locked. Raise that to `AfterFirstUnlock` only when
   something genuinely runs in the background, and say why in the diff.
