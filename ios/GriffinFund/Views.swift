@@ -460,6 +460,19 @@ struct TodayScreen: View {
     /// move is summed from the positions: `totals` carries value, cost and
     /// lifetime gain but no day figure, and inventing one server-side would
     /// be a second rule that could disagree with the Book tab.
+    @ViewBuilder private func moves(day: Double?, totals t: Totals) -> some View {
+        if let day, day != 0 {
+            Text("\(Fmt.moneyDelta(day)) today")
+                .font(Type.delta)
+                .foregroundStyle(T.delta(day))
+        }
+        if let gl = t.totalGainLoss {
+            Text("\(Fmt.moneyDelta(gl)) \(Fmt.pct(t.totalGainLossPct)) since cost")
+                .font(Type.delta)
+                .foregroundStyle(T.delta(gl))
+        }
+    }
+
     @ViewBuilder private var bookHeadline: some View {
         if let t = store.book?.totals, let value = t.totalValue {
             let day = store.book?.equities.compactMap(\.dayChangeValue).reduce(0, +)
@@ -468,18 +481,21 @@ struct TodayScreen: View {
                     Text(Fmt.money(value))
                         .font(Type.valueBig)
                         .foregroundStyle(T.white)
-                    HStack(spacing: Space.m) {
-                        if let day, day != 0 {
-                            Text("\(Fmt.moneyDelta(day)) today")
-                                .font(Type.delta)
-                                .foregroundStyle(T.delta(day))
+                    // Two moves side by side, and only one of them said
+                    // what it was. The second is the gain over cost, the
+                    // figure the Book tab captions "Since cost"; without
+                    // the words it read as a second day move. Stacked
+                    // when the pair does not fit, so a narrow phone or a
+                    // large text size wraps the line instead of cutting
+                    // a dollar figure short.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: Space.m) {
+                            moves(day: day, totals: t)
+                            Spacer(minLength: 0)
                         }
-                        if let gl = t.totalGainLoss {
-                            Text("\(Fmt.moneyDelta(gl)) \(Fmt.pct(t.totalGainLossPct))")
-                                .font(Type.delta)
-                                .foregroundStyle(T.delta(gl))
+                        VStack(alignment: .leading, spacing: Space.xs) {
+                            moves(day: day, totals: t)
                         }
-                        Spacer(minLength: 0)
                     }
                     // The same warning the Book carries. A total that is
                     // silently missing positions is a wrong number, and it
@@ -811,6 +827,14 @@ struct AccountScreen: View {
                                   options: .regularExpression)
     }
 
+    /// Marketing version and build, as Info.plist carries them.
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             FunctionBar(code: "ACCT", title: "Signed in")
@@ -845,6 +869,17 @@ struct AccountScreen: View {
                         .buttonStyle(.plain)
                     } header: {
                         SectionHeader(text: "Session")
+                    }
+
+                    // Nothing in the app said which build it was. "It
+                    // won't open" and "the numbers look wrong" are both
+                    // questions about a version, and the only place to
+                    // read one was the Settings app.
+                    Section {
+                        Row(title: "Griffin Fund \(Self.version)",
+                            subtitle: "The version to quote when something looks wrong.")
+                    } header: {
+                        SectionHeader(text: "About")
                     }
                 }
             }
