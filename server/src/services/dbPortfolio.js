@@ -41,10 +41,18 @@ export async function getDbPortfolio({ forceFresh = false } = {}) {
   );
 
   const holdings = [];
+  // How many held names came back with no live quote. The sheet read has
+  // always reported this in totals and this read did not, which broke the
+  // promise at the top of the file in the one place it mattered: the daily
+  // close refuses to save while the count is above zero, and a count that
+  // is never sent reads as zero. A position carried at cost is not at its
+  // close, so that total must not be written down as one.
+  let unpricedCount = 0;
   for (const p of positions) {
     const q = quotes[p.ticker];
     const priced = !!q && q.price != null;
     if (!priced) {
+      unpricedCount += 1;
       console.warn(`getDbPortfolio: no live quote for ${p.ticker}; valuing at cost, return unknown`);
     }
     // A held name we can't price doesn't get a faked flat 0% return — the sheet
@@ -120,7 +128,7 @@ export async function getDbPortfolio({ forceFresh = false } = {}) {
 
   return {
     holdings,
-    totals: { totalValue, totalCost, totalGainLoss, totalGainLossPct, cashValue },
+    totals: { totalValue, totalCost, totalGainLoss, totalGainLossPct, cashValue, unpricedCount },
     fetchedAt: new Date().toISOString(),
     source: 'db',
   };
