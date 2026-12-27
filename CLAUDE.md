@@ -129,6 +129,18 @@ Rules, each one paid for:
   Rotation is now guarded by the token's own `iat` and by a generation
   counter that orphans every in-flight request the moment somebody signs
   out. **If you touch this file, port from the Mac; do not re-derive.**
+- **A request waits for the token hand-off; it never races it.**
+  `Session.init` gives the keychain token to the `API` actor from an
+  unstructured Task, so the first request of a cold launch used to
+  arrive before the token did and was answered "Signed out" without a
+  byte leaving the phone. `/auth/me` lost that race at every launch, so
+  the identity check RootView calls "asked at launch" had never run at
+  launch, and a screen opened in the same instant showed "Signed out"
+  on a session that was fine. `API.attempt` now awaits `ready()`, which
+  the first `configure` releases. The Mac has no such gap because it
+  reads the token store on every request; the phone's actor holds a
+  copy, so it waits for it. Twelve of twelve cold starts failed before
+  (Dec '26) and none after.
 - **Only a 401 carrying `code: "AUTH"` ends a session**, and only if the
   session generation still matches. A 429 or a 502 from a waking dyno
   keeps the login. Reads retry on 3/6/12s, sized to outlast a cold start;

@@ -125,6 +125,25 @@ actor API {
     /// member asked us to remove it.
     private var generation = 0
 
+    /// False until `configure` has run once.
+    ///
+    /// `Session.init` hands the token over from an unstructured Task, so
+    /// the hand-off is a hop behind whoever asks first. At every cold
+    /// launch `/auth/me` asked first, found no token, and was answered
+    /// "Signed out" without a byte leaving the phone: the identity check
+    /// that RootView describes as "asked at launch" had never once run at
+    /// launch, and a role changed between sessions waited for the app to
+    /// spend five minutes in the background. Any screen that loaded in the
+    /// same instant got the same answer, on a session that was fine. A
+    /// request now waits for the hand-off instead of racing it.
+    private var configured = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    private func ready() async {
+        if configured { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
     func configure(token: String?,
                    onSessionOver: @escaping @Sendable () async -> Void,
                    onFreshToken: @escaping @Sendable (String) async -> Void) {
@@ -132,6 +151,10 @@ actor API {
         self.tokenIssuedAt = token.flatMap(JWTClaims.issuedAt)
         self.onSessionOver = onSessionOver
         self.onFreshToken = onFreshToken
+        configured = true
+        let held = waiting
+        waiting = []
+        for c in held { c.resume() }
     }
 
     func setToken(_ t: String?) {
@@ -227,6 +250,7 @@ actor API {
                                        method: String = "GET",
                                        body: [String: Any]? = nil,
                                        cache: Bool = false) async throws -> R {
+        await ready()
         guard let token else { throw APIError.sessionOver }
         guard let url = URL(string: API.base + path) else { throw APIError.noResponse }
         let gen = generation
