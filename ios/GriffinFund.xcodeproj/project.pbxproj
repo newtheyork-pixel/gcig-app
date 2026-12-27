@@ -29,6 +29,7 @@
 		24A9AF16B9912B92B178C2A8 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CE0D3AFB99C0EB3073B80B5 /* Views.swift */; };
 		D2E18B93869899114B7FAD81 /* VoteScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FF7377C111843A7D725FD26 /* VoteScreen.swift */; };
 		3BFF4C23E907FAE3E9E74242 /* WatchScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48B960E233838C0336385645 /* WatchScreen.swift */; };
+		5F39AB68CAC3F22B7AECDB26 /* WebSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 928261CBCE1AECF76DE1CE22 /* WebSignIn.swift */; };
 		F0DCF055A821030BA821FB52 /* AlertsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AlertsScreen.swift"; sourceTree = "<group>"; };
 		C5D472479FCE6713AC3BFA26 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App.swift"; sourceTree = "<group>"; };
 		232DD6063ACDCD8A966164F0 /* BookScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BookScreen.swift"; sourceTree = "<group>"; };
@@ -52,6 +53,7 @@
 		9CE0D3AFB99C0EB3073B80B5 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views.swift"; sourceTree = "<group>"; };
 		0FF7377C111843A7D725FD26 /* VoteScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "VoteScreen.swift"; sourceTree = "<group>"; };
 		48B960E233838C0336385645 /* WatchScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WatchScreen.swift"; sourceTree = "<group>"; };
+		928261CBCE1AECF76DE1CE22 /* WebSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WebSignIn.swift"; sourceTree = "<group>"; };
 		1D38637870287646A60BB987 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		8D562B3E40B6C9EC53F38F07 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		44CEF992C8E65B612D921E81 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -88,6 +90,7 @@
 				9CE0D3AFB99C0EB3073B80B5 /* Views.swift */,
 				0FF7377C111843A7D725FD26 /* VoteScreen.swift */,
 				48B960E233838C0336385645 /* WatchScreen.swift */,
+				928261CBCE1AECF76DE1CE22 /* WebSignIn.swift */,
 				1D38637870287646A60BB987 /* Info.plist */,
 				8D562B3E40B6C9EC53F38F07 /* Assets.xcassets */,
 				44CEF992C8E65B612D921E81 /* PrivacyInfo.xcprivacy */,
@@ -129,6 +132,7 @@
 				24A9AF16B9912B92B178C2A8 /* Views.swift in Sources */,
 				D2E18B93869899114B7FAD81 /* VoteScreen.swift in Sources */,
 				3BFF4C23E907FAE3E9E74242 /* WatchScreen.swift in Sources */,
+				5F39AB68CAC3F22B7AECDB26 /* WebSignIn.swift in Sources */,
 			); runOnlyForDeploymentPostprocessing = 0; };
 		9A4C70B3EC18B4C4F5876282 = {isa = XCBuildConfiguration; buildSettings = {
 			ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; ENABLE_STRICT_OBJC_MSGSEND = YES;

@@ -15,17 +15,12 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .onOpenURL { url in
-            // griffin-terminal://auth?code=… coming back from Safari.
-            //
-            // The host is checked as well as the scheme. A custom scheme is
-            // not exclusive on iOS, so this path deserves tightening to
-            // ASWebAuthenticationSession over a Universal Link; until then
-            // the least this can do is refuse links it does not recognise.
-            guard url.scheme == "griffin-terminal", url.host == "auth",
-                  let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                      .queryItems?.first(where: { $0.name == "code" })?.value,
-                  !code.isEmpty
-            else { return }
+            // A hand-off link arriving from outside the app. The sign-in
+            // sheet takes its own callback and never comes through here;
+            // this is the route a code takes when the website was opened
+            // in Safari itself, and the fallback when the sheet cannot be
+            // shown.
+            guard let code = Session.handoffCode(in: url) else { return }
             Task { await s.exchange(code: code) }
         }
         // Who is holding the phone, asked at launch and again whenever the
@@ -41,6 +36,7 @@ struct LoginView: View {
     @EnvironmentObject var s: Session
     @State private var email = ""
     @State private var password = ""
+    @StateObject private var web = WebSignIn()
     @FocusState private var focus: Field?
     private enum Field { case email, password }
 
@@ -59,12 +55,19 @@ struct LoginView: View {
                     // The browser route is first because it is the one that
                     // works for everybody: Google, two-factor and password
                     // all happen on a page that already handles them.
-                    Link(destination: Session.handoffURL) {
+                    // A Button over the system's sign-in sheet, not a Link
+                    // out to Safari. See WebSignIn for why.
+                    Button {
+                        focus = nil
+                        web.start { code in Task { await s.exchange(code: code) } }
+                    } label: {
                         Text("SIGN IN WITH BROWSER")
                             .font(Type.chip).tracking(0.8)
                             .frame(maxWidth: .infinity).padding(.vertical, 14)
                             .background(T.amber).foregroundStyle(T.bg)
                     }
+                    .buttonStyle(.plain)
+                    .disabled(s.busy)
                     Text("Opens the website. Works with Google and two-factor.")
                         .font(Type.meta).foregroundStyle(T.muted)
 

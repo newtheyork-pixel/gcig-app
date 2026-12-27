@@ -441,6 +441,24 @@ final class Session: ObservableObject {
     /// code, and hands it back over the same custom scheme the Mac
     /// registers. Every login method the club has works for free.
     static let handoffURL = URL(string: "https://thegriffinfund.org/native-auth")!
+    static let handoffScheme = "griffin-terminal"
+
+    /// The single-use code out of a hand-off link, or nil for any link
+    /// that is not ours.
+    ///
+    /// The host is checked as well as the scheme. A custom scheme is not
+    /// exclusive on iOS, so the least this can do is refuse links it does
+    /// not recognise. A code can arrive two ways, from the sign-in sheet's
+    /// callback and from a link opened outside the app, and both read it
+    /// here so the two cannot disagree about what a valid link is.
+    static func handoffCode(in url: URL) -> String? {
+        guard url.scheme == handoffScheme, url.host == "auth",
+              let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                  .queryItems?.first(where: { $0.name == "code" })?.value,
+              !code.isEmpty
+        else { return nil }
+        return code
+    }
 
     /// The sign-in calls do not go through `API.get`, so they need the
     /// cold-start ladder themselves. Without it the first open of the
