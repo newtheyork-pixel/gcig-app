@@ -184,6 +184,20 @@ Rules, each one paid for:
   byte-identical file; `.github/workflows/ios.yml` enforces that. Version
   and build number live in `ios/VERSION` and `ios/BUILD_NUMBER`, written
   by `ios/release.sh` from `git rev-list --count HEAD`.
+- **`PrivacyInfo.xcprivacy` is part of the app, and three things must
+  agree with it.** App Store Connect does not accept an upload that
+  uses a required-reason API without saying why. The app uses two:
+  UserDefaults (reason `CA92.1`) and file dates in `Cache.swift`
+  (`C617.1`). Add a third such API and the file needs a third entry.
+  Its collected-data list (email address, user id, other user content,
+  all linked, none for tracking) must match the privacy answers given
+  in App Store Connect and the privacy policy. Search text is not on
+  the list because the server does not store it. The manifest is a
+  resource, so the generator's source glob never sees it;
+  `generate_project.py` names it by hand and refuses to run without it.
+- **The generated project does not define `DEBUG`.** `#if DEBUG` compiles
+  out in the Debug configuration too. A local build that needs it passes
+  `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG` to xcodebuild.
 - **`SWIFT_VERSION` is 5.0**, so the actor and `@Sendable` annotations in
   `Core.swift` are NOT compiler-checked. The Mac is on tools 6.0. Moving
   iOS to Swift 6 is the precondition for a shared GriffinKit package and

@@ -67,6 +67,15 @@ def main() -> None:
     if not sources:
         raise SystemExit(f"No Swift sources found in {APP}")
 
+    # The privacy manifest is a resource, not a source, so the glob above
+    # will never find it and nothing fails to compile without it. App
+    # Store Connect is what notices: the app reads UserDefaults and file
+    # dates, both on Apple's required-reason list, and an upload that
+    # does not declare why is not accepted. Checked here so the miss is
+    # found at regeneration rather than at the end of a release.
+    if not (APP / "PrivacyInfo.xcprivacy").exists():
+        raise SystemExit(f"PrivacyInfo.xcprivacy is missing from {APP}")
+
     # Object ids are derived from a hash of the path, and two files can only
     # collide if their paths do. Checked rather than assumed: a silent
     # collision would drop one of the two from the build.
@@ -93,7 +102,8 @@ def main() -> None:
         source_files.append(f"\t\t\t\t{bfile} /* {name} in Sources */,")
 
     ids = {k: oid(k) for k in (
-        "assets_ref", "assets_build", "info_ref", "product", "frameworks",
+        "assets_ref", "assets_build", "privacy_ref", "privacy_build",
+        "info_ref", "product", "frameworks",
         "main_group", "products_group", "app_group", "target", "project",
         "resources", "sources", "cfg_debug", "cfg_release",
         "tcfg_debug", "tcfg_release", "cfglist_project", "cfglist_target",
@@ -119,10 +129,12 @@ def main() -> None:
 \tobjectVersion = 56;
 \tobjects = {{
 \t\t{ids['assets_build']} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {ids['assets_ref']} /* Assets.xcassets */; }};
+\t\t{ids['privacy_build']} /* PrivacyInfo.xcprivacy in Resources */ = {{isa = PBXBuildFile; fileRef = {ids['privacy_ref']} /* PrivacyInfo.xcprivacy */; }};
 {nl.join(build_files)}
 {nl.join(file_refs)}
 \t\t{ids['info_ref']} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; }};
 \t\t{ids['assets_ref']} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; }};
+\t\t{ids['privacy_ref']} /* PrivacyInfo.xcprivacy */ = {{isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; }};
 \t\t{ids['product']} /* GriffinFund.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GriffinFund.app; sourceTree = BUILT_PRODUCTS_DIR; }};
 \t\t{ids['frameworks']} = {{isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; }};
 \t\t{ids['main_group']} = {{isa = PBXGroup; children = (
@@ -136,6 +148,7 @@ def main() -> None:
 {nl.join(group_children)}
 \t\t\t\t{ids['info_ref']} /* Info.plist */,
 \t\t\t\t{ids['assets_ref']} /* Assets.xcassets */,
+\t\t\t\t{ids['privacy_ref']} /* PrivacyInfo.xcprivacy */,
 \t\t\t); path = GriffinFund; sourceTree = "<group>"; }};
 \t\t{ids['target']} /* GriffinFund */ = {{isa = PBXNativeTarget; buildConfigurationList = {ids['cfglist_target']}; buildPhases = (
 \t\t\t\t{ids['sources']},
@@ -148,6 +161,7 @@ def main() -> None:
 \t\t\ttargets = ({ids['target']} /* GriffinFund */); }};
 \t\t{ids['resources']} = {{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
 \t\t\t\t{ids['assets_build']} /* Assets.xcassets in Resources */,
+\t\t\t\t{ids['privacy_build']} /* PrivacyInfo.xcprivacy in Resources */,
 \t\t\t); runOnlyForDeploymentPostprocessing = 0; }};
 \t\t{ids['sources']} = {{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 {nl.join(source_files)}
