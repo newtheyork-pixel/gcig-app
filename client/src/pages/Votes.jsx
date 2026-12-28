@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { format, formatDistanceToNow, isPast } from 'date-fns';
 import {
   Plus,
@@ -8,6 +9,7 @@ import {
   Clock,
   CheckCircle2,
   ArrowLeft,
+  Link2,
   Trash2,
 } from 'lucide-react';
 import api from '../api/client.js';
@@ -105,12 +107,27 @@ function emptyForm() {
   };
 }
 
+// A vote link is /votes/<session id> or /votes/<ticker>. A ticker can have
+// been voted on more than once, so it means the live vote, or the newest
+// one when none is live. The API lists sessions newest first.
+async function resolveVoteId(ref) {
+  if (/^\d+$/.test(ref)) return Number(ref);
+  const { data } = await api.get('/votes');
+  const matches = data.filter(
+    (s) => s.ticker.toUpperCase() === ref.trim().toUpperCase()
+  );
+  return (matches.find((s) => s.status === 'open') || matches[0])?.id ?? null;
+}
+
 export default function Votes() {
+  const { ref } = useParams();
+  const navigate = useNavigate();
   const { isAdmin } = useAuth();
   const [sessions, setSessions] = useState([]);
   const [pitches, setPitches] = useState([]);
   const [holdings, setHoldings] = useState([]);
   const [detail, setDetail] = useState(null); // full session detail
+  const [linkError, setLinkError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm());
   const [submitting, setSubmitting] = useState(false);
@@ -146,10 +163,40 @@ export default function Votes() {
     if (isAdmin) loadHoldings();
   }, [isAdmin]);
 
-  async function openDetail(id) {
+  async function refreshDetail(id) {
     const { data } = await api.get(`/votes/${id}`);
     setDetail(data);
   }
+
+  // The URL decides which vote is open, so every vote has a link and the
+  // browser's back button returns to the list.
+  useEffect(() => {
+    setDetail(null);
+    setLinkError('');
+    if (!ref) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const id = await resolveVoteId(ref);
+        if (id == null) {
+          if (!cancelled) setLinkError(`There is no vote on ${ref.toUpperCase()}.`);
+          return;
+        }
+        const { data } = await api.get(`/votes/${id}`);
+        if (!cancelled) setDetail(data);
+      } catch (err) {
+        if (cancelled) return;
+        setLinkError(
+          err.response?.status === 404
+            ? 'This vote no longer exists.'
+            : 'Could not load this vote. Refresh to try again.'
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ref]);
 
   async function handleCreateSession(e) {
     e.preventDefault();
@@ -182,7 +229,7 @@ export default function Votes() {
     if (!confirm('Close voting early?')) return;
     await api.post(`/votes/${id}/close`);
     loadSessions();
-    if (detail?.id === id) openDetail(id);
+    if (detail?.id === id) refreshDetail(id);
   }
 
   async function handleDeleteSession(id) {
@@ -198,13 +245,34 @@ export default function Votes() {
       <SessionDetail
         session={detail}
         onBack={() => {
-          setDetail(null);
+          navigate('/votes');
           loadSessions();
         }}
-        onRefresh={() => openDetail(detail.id)}
+        onRefresh={() => refreshDetail(detail.id)}
         onClose={handleCloseSession}
         onDelete={handleDeleteSession}
       />
+    );
+  }
+
+  // Following a link: show the vote or say why not, never a flash of the list.
+  if (ref) {
+    return (
+      <>
+        <PageHeader kicker="Decisions" title="Voting" />
+        <Card>
+          <div className="py-8 text-center text-navy-400">
+            {linkError || 'Loading vote…'}
+            {linkError && (
+              <div className="mt-4">
+                <Button variant="outline" onClick={() => navigate('/votes')}>
+                  See all votes
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
+      </>
     );
   }
 
@@ -247,7 +315,7 @@ export default function Votes() {
               <SessionCard
                 key={s.id}
                 session={s}
-                onClick={() => openDetail(s.id)}
+                onClick={() => navigate(`/votes/${s.id}`)}
               />
             ))}
           </div>
@@ -268,7 +336,7 @@ export default function Votes() {
               <SessionCard
                 key={s.id}
                 session={s}
-                onClick={() => openDetail(s.id)}
+                onClick={() => navigate(`/votes/${s.id}`)}
               />
             ))}
           </div>
@@ -609,6 +677,27 @@ function SessionCard({ session: s, onClick }) {
 const BUY_MIN = 1500;
 const BUY_MAX = 25000;
 
+// Copies the numbered link, which always means this vote. The ticker form
+// moves on to the next vote on the same name.
+function CopyVoteLink({ id }) {
+  const [label, setLabel] = useState('Copy link');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/votes/${id}`);
+      setLabel('Copied');
+    } catch {
+      setLabel('Copy failed');
+    }
+    setTimeout(() => setLabel('Copy link'), 2000);
+  }
+  return (
+    <Button variant="outline" onClick={copy}>
+      <Link2 className="h-4 w-4" />
+      {label}
+    </Button>
+  );
+}
+
 function SessionDetail({ session, onBack, onRefresh, onClose, onDelete }) {
   const { user, isAdmin } = useAuth();
   const [ballotAction, setBallotAction] = useState('');
@@ -727,8 +816,9 @@ function SessionDetail({ session, onBack, onRefresh, onClose, onDelete }) {
             Started by {session.creator?.name} • {format(new Date(session.createdAt), 'MMM d, yyyy h:mm a')}
           </div>
         </div>
-        <AdminOnly>
-          <div className="flex gap-2">
+        <div className="flex gap-2">
+          <CopyVoteLink id={session.id} />
+          <AdminOnly>
             {isOpen && (
               <Button variant="outline" onClick={() => onClose(session.id)}>
                 Close Early
@@ -737,8 +827,8 @@ function SessionDetail({ session, onBack, onRefresh, onClose, onDelete }) {
             <Button variant="danger" onClick={() => { onDelete(session.id); onBack(); }}>
               <Trash2 className="h-4 w-4" />
             </Button>
-          </div>
-        </AdminOnly>
+          </AdminOnly>
+        </div>
       </div>
 
       {session.pitch && (

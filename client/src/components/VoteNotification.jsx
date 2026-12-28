@@ -89,7 +89,7 @@ export default function VoteNotification() {
             <Button
               onClick={() => {
                 dismiss();
-                navigate('/votes');
+                navigate(`/votes/${session.id}`);
               }}
             >
               Cast My Vote

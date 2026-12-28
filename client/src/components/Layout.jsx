@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar.jsx';
 import MobileTabBar from './MobileTabBar.jsx';
 import VoteNotification from './VoteNotification.jsx';
@@ -7,11 +7,17 @@ import PitchNotification from './PitchNotification.jsx';
 
 export default function Layout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Someone on a voting page is already where the pop-ups would send
+  // them, and a shared link to one vote must not open behind a pop-up
+  // about another. Unmounting (not just hiding) means the pending vote is
+  // looked up again when they leave, after any ballot they just cast.
+  const { pathname } = useLocation();
+  const onVotes = /^\/votes(\/|$)/.test(pathname);
 
   return (
     <div className="flex h-full bg-[#EFECE6]">
-      <VoteNotification />
-      <PitchNotification />
+      {!onVotes && <VoteNotification />}
+      {!onVotes && <PitchNotification />}
 
       {/* Desktop sidebar — hidden below md */}
       <div className="hidden md:block shrink-0">
