@@ -1774,8 +1774,8 @@ path that can fail should carry a counter on both ends of itself.
   meaningful output should name its own weights, and a suspiciously fast
   empty run is worth timing before it is believed.
 - **OpenAI removed, Claude is the only cloud provider (Dec '26)**:
-  `ANTHROPIC_API_KEY` on Render turns it on. Default model
-  `claude-opus-5-6`; `claude-haiku-5-5` for rank, triage and describe;
+  `ANTHROPIC_API_KEY` on Render turns it on. It runs
+  `claude-sonnet-5-5` for every job (Thomas's pick);
   `ANTHROPIC_MODEL_<JOB>` moves one job. Two traps in the reply: the
   first content block is usually the model's thinking, so never read
   `content[0].text`, and sending `temperature` is a 400.

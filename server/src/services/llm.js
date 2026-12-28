@@ -13,10 +13,7 @@
 //   LOCAL_LLM_API_KEY       Optional bearer if the tunnel is protected.
 //   LOCAL_LLM_TIMEOUT_MS    Shared default timeout. Defaults to 25000.
 //   ANTHROPIC_API_KEY       Enables Claude, the only cloud provider.
-//   ANTHROPIC_MODEL         Every job except the bulk ones. Defaults to
-//                           claude-opus-5-6.
-//   ANTHROPIC_MODEL_BULK    Ranking, triage, describing. Defaults to
-//                           claude-haiku-5-5.
+//   ANTHROPIC_MODEL         Defaults to claude-sonnet-5-5.
 //   ANTHROPIC_MODEL_<JOB>   One job only, e.g. ANTHROPIC_MODEL_CHAT.
 
 const DEFAULT_LOCAL_MODEL = 'qwen2.5:14b-instruct-q4_K_M';
@@ -30,32 +27,14 @@ const DEFAULT_LOCAL_MODEL = 'qwen2.5:14b-instruct-q4_K_M';
 // summary is not, so this path names its own weights.
 export const RESEARCH_LOCAL_MODEL =
   process.env.RESEARCH_LLM_MODEL || 'qwen2.5:14b-instruct-q4_K_M';
-const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-6';
-const DEFAULT_ANTHROPIC_BULK_MODEL = 'claude-haiku-5-5';
+const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-5';
 
-// What each job runs on, because they are not the same kind of work.
-//
-// Screening an outreach draft for MNPI and ranking a headline both call
-// "the model" and want opposite things from it: one is a compliance
-// judgement where being talked out of a flag is the failure mode, the
-// other is a cheap sort over twenty strings fifty times a day. Paying
-// frontier prices for the second is waste, and running the first on
-// whatever is cheapest is how the screen quietly stops screening.
-//
-// So a job gets the best model unless it is listed here. Bulk sorting is
-// cheap on purpose: a wrong answer costs a headline's position, or one
-// unnecessary chase that a person catches by looking at the row.
-const BULK_JOBS = new Set(['triage', 'rank', 'describe']);
-
-// Which Claude model a job runs on. Env first, so a model can be moved
-// without a deploy.
+// Which Claude model a job runs on. One model for everything, because
+// Claude is mostly the fallback for when the local box is down. Env first,
+// so one job can be moved to a different model without a deploy.
 export function modelForJob(job) {
   const own = job && process.env[`ANTHROPIC_MODEL_${String(job).toUpperCase()}`];
-  if (own) return own;
-  if (BULK_JOBS.has(job)) {
-    return process.env.ANTHROPIC_MODEL_BULK || DEFAULT_ANTHROPIC_BULK_MODEL;
-  }
-  return process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
+  return own || process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
 }
 
 // How hard Claude thinks before answering. Compliance and synthesis are

@@ -4,7 +4,7 @@ import { llmChat, llmConfigured, modelForJob, readAnthropicReply } from './llm.j
 
 const KEYS = [
   'LOCAL_LLM_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL',
-  'ANTHROPIC_MODEL_BULK', 'ANTHROPIC_MODEL_CHAT', 'OPENAI_API_KEY',
+  'ANTHROPIC_MODEL_CHAT', 'OPENAI_API_KEY',
 ];
 const before = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 const realFetch = global.fetch;
@@ -53,17 +53,17 @@ describe('readAnthropicReply', () => {
 });
 
 describe('modelForJob', () => {
-  it('gives compliance the best model and bulk sorting the cheap one', () => {
+  it('runs every job on the house default', () => {
     only({});
-    assert.equal(modelForJob('screen'), 'claude-opus-5-6');
-    assert.equal(modelForJob(), 'claude-opus-5-6');
-    assert.equal(modelForJob('rank'), 'claude-haiku-5-5');
+    for (const job of [undefined, 'screen', 'chat', 'rank']) {
+      assert.equal(modelForJob(job), 'claude-sonnet-5-5');
+    }
   });
 
   it('lets one job be moved without touching the rest', () => {
-    only({ ANTHROPIC_MODEL_CHAT: 'claude-sonnet-5-6' });
-    assert.equal(modelForJob('chat'), 'claude-sonnet-5-6');
-    assert.equal(modelForJob('screen'), 'claude-opus-5-6');
+    only({ ANTHROPIC_MODEL_CHAT: 'claude-opus-5-6' });
+    assert.equal(modelForJob('chat'), 'claude-opus-5-6');
+    assert.equal(modelForJob('screen'), 'claude-sonnet-5-5');
   });
 });
 
