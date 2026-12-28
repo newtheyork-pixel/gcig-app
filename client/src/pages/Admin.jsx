@@ -70,8 +70,8 @@ function LlmStatusCard() {
   const activeLabel =
     status?.active === 'local'
       ? 'Local (Ollama)'
-      : status?.active === 'openai'
-      ? 'OpenAI'
+      : status?.active === 'anthropic'
+      ? 'Claude'
       : 'None reachable';
 
   return (
@@ -96,11 +96,11 @@ function LlmStatusCard() {
         <>
           <div className="space-y-1.5">
             <ProviderRow label="Local (Ollama)" data={status?.local} />
-            <ProviderRow label="OpenAI" data={status?.openai} />
+            <ProviderRow label="Claude" data={status?.anthropic} />
           </div>
           <div className="mt-3 text-[11px] text-navy-400">
             Serving: <span className="font-semibold text-navy">{activeLabel}</span>
-            {status?.active === 'openai' && status?.local?.configured && (
+            {status?.active === 'anthropic' && status?.local?.configured && (
               <> · local is down, fallback is live</>
             )}
           </div>

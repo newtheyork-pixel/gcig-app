@@ -1,7 +1,6 @@
 // Shared LLM client. Tries providers in priority order:
 //   1. Local Ollama (free, private — tunneled from club hardware)
 //   2. Anthropic Claude (best quality for financial analysis)
-//   3. OpenAI (legacy fallback)
 //
 // Returns the `message.content` string, or null if every provider fails
 // (or none is configured). Never throws.
@@ -13,10 +12,12 @@
 //                           not survive the small model. Same default.
 //   LOCAL_LLM_API_KEY       Optional bearer if the tunnel is protected.
 //   LOCAL_LLM_TIMEOUT_MS    Shared default timeout. Defaults to 25000.
-//   ANTHROPIC_API_KEY       Enables Claude. Preferred cloud provider.
-//   ANTHROPIC_MODEL         Defaults to claude-haiku-4-5-20251001.
-//   OPENAI_API_KEY          Enables OpenAI fallback.
-//   OPENAI_MODEL            Defaults to gpt-4.1-mini.
+//   ANTHROPIC_API_KEY       Enables Claude, the only cloud provider.
+//   ANTHROPIC_MODEL         Every job except the bulk ones. Defaults to
+//                           claude-opus-5-6.
+//   ANTHROPIC_MODEL_BULK    Ranking, triage, describing. Defaults to
+//                           claude-haiku-5-5.
+//   ANTHROPIC_MODEL_<JOB>   One job only, e.g. ANTHROPIC_MODEL_CHAT.
 
 const DEFAULT_LOCAL_MODEL = 'qwen2.5:14b-instruct-q4_K_M';
 
@@ -29,8 +30,8 @@ const DEFAULT_LOCAL_MODEL = 'qwen2.5:14b-instruct-q4_K_M';
 // summary is not, so this path names its own weights.
 export const RESEARCH_LOCAL_MODEL =
   process.env.RESEARCH_LLM_MODEL || 'qwen2.5:14b-instruct-q4_K_M';
-const DEFAULT_ANTHROPIC_MODEL = 'claude-haiku-4-5-20251001';
-const DEFAULT_OPENAI_MODEL = 'gpt-4.1-mini';
+const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-6';
+const DEFAULT_ANTHROPIC_BULK_MODEL = 'claude-haiku-5-5';
 
 // What each job runs on, because they are not the same kind of work.
 //
@@ -41,32 +42,26 @@ const DEFAULT_OPENAI_MODEL = 'gpt-4.1-mini';
 // frontier prices for the second is waste, and running the first on
 // whatever is cheapest is how the screen quietly stops screening.
 //
-// Every entry is an env var so a model can be moved without a deploy, and
-// the fallback is OPENAI_MODEL so an unset job simply inherits the house
-// default rather than failing.
-const JOB_MODELS = {
-  // Compliance and evidence. These decide whether words reach a stranger
-  // or whether a claim enters the ledger, and they get the best model.
-  screen:     () => process.env.OPENAI_MODEL_SCREEN,
-  claims:     () => process.env.OPENAI_MODEL_CLAIMS,
-  synthesis:  () => process.env.OPENAI_MODEL_SYNTHESIS,
-  // Prose somebody reads once a day.
-  review:     () => process.env.OPENAI_MODEL_REVIEW,
-  chat:       () => process.env.OPENAI_MODEL_CHAT,
-  // Bulk sorting. Cheap on purpose, and wrong answers here cost a
-  // headline's position rather than anything that matters.
-  // Reading a reply and deciding whether it actually asks anything of us.
-  // Cheap on purpose: the worst case is one unnecessary chase or one
-  // missed one, both of which a person catches by looking at the row.
-  triage:     () => process.env.OPENAI_MODEL_TRIAGE,
-  rank:       () => process.env.OPENAI_MODEL_RANK,
-  describe:   () => process.env.OPENAI_MODEL_DESCRIBE,
-};
+// So a job gets the best model unless it is listed here. Bulk sorting is
+// cheap on purpose: a wrong answer costs a headline's position, or one
+// unnecessary chase that a person catches by looking at the row.
+const BULK_JOBS = new Set(['triage', 'rank', 'describe']);
 
+// Which Claude model a job runs on. Env first, so a model can be moved
+// without a deploy.
 export function modelForJob(job) {
-  const pick = job && JOB_MODELS[job];
-  return (pick && pick()) || process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
+  const own = job && process.env[`ANTHROPIC_MODEL_${String(job).toUpperCase()}`];
+  if (own) return own;
+  if (BULK_JOBS.has(job)) {
+    return process.env.ANTHROPIC_MODEL_BULK || DEFAULT_ANTHROPIC_BULK_MODEL;
+  }
+  return process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
 }
+
+// How hard Claude thinks before answering. Compliance and synthesis are
+// judgement calls with a minute or more to spend; everything else has a
+// person waiting or a 12-25 second budget.
+const THOROUGH_JOBS = new Set(['screen', 'claims', 'synthesis']);
 const DEFAULT_TIMEOUT_MS = 25_000;
 
 function normalizeBase(raw) {
@@ -75,16 +70,8 @@ function normalizeBase(raw) {
   return `${s}/v1`;
 }
 
-// OpenAI's gpt-5 / o-series reasoning models reject non-default temperature
-// and require max_completion_tokens instead of max_tokens. Detect by name
-// prefix so we omit the params cleanly.
-function isReasoningModel(model) {
-  if (!model) return false;
-  const m = String(model).toLowerCase();
-  return m.startsWith('gpt-5') || m.startsWith('o1') || m.startsWith('o3') || m.startsWith('o4');
-}
-
-// ── OpenAI-compatible endpoint (works for local Ollama + OpenAI) ────
+// ── OpenAI-compatible endpoint (the wire format, not the company: this
+// is how a local server that is not Ollama is reached) ──────────────
 
 async function callEndpoint({
   endpoint,
@@ -109,7 +96,7 @@ async function callEndpoint({
       // hosted API rejects an unknown key outright.
       ...(extraBody || {}),
     };
-    if (!isReasoningModel(model) && temperature != null) {
+    if (temperature != null) {
       body.temperature = temperature;
     }
     const res = await fetch(endpoint, {
@@ -151,14 +138,43 @@ async function callEndpoint({
 }
 
 // ── Anthropic Messages API ──────────────────────────────────────────
-// Different auth, body shape, and response format from OpenAI.
 // System prompt is a top-level field, not a message.
+//
+// No temperature: current Claude models reject the request outright if one
+// is sent. Effort is the control instead, and models from before it existed
+// reject THAT, so it is left off for them.
+const NO_EFFORT = /claude-(3|(haiku|sonnet)-4-5)/;
+
+// Room for the thinking as well as the answer. Current models think before
+// they write and both come out of this one allowance, so a cap sized for
+// the answer alone cuts the answer off.
+const ANTHROPIC_MAX_TOKENS = 16_000;
+
+/// The answer in a Messages API reply, as our { ok, content } shape.
+///
+/// The reply is a list of blocks and the first one is usually the model's
+/// thinking, so reading content[0].text finds nothing and a good answer is
+/// recorded as "the model was unavailable". Take every text block instead.
+/// A refusal or a cut-off JSON answer is a failure, never a clean result.
+export function readAnthropicReply(json, { jsonMode = false } = {}) {
+  const stop = json?.stop_reason;
+  if (stop === 'refusal') return { ok: false, status: 200, detail: 'declined to answer' };
+  const text = (Array.isArray(json?.content) ? json.content : [])
+    .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text)
+    .join('');
+  if (!text) return { ok: false, status: 200, detail: `no text (stopped: ${stop || 'unknown'})` };
+  if (jsonMode && stop === 'max_tokens') {
+    return { ok: false, status: 200, detail: 'JSON answer was cut off' };
+  }
+  return { ok: true, content: jsonMode ? extractJson(text) : text };
+}
 
 async function callAnthropic({
   apiKey,
   model,
   messages,
-  temperature,
+  effort = 'low',
   jsonMode,
   timeoutMs,
 }) {
@@ -184,10 +200,10 @@ async function callAnthropic({
 
     const body = {
       model,
-      max_tokens: 2048,
+      max_tokens: ANTHROPIC_MAX_TOKENS,
       messages: filtered,
       ...(system ? { system } : {}),
-      ...(temperature != null ? { temperature } : {}),
+      ...(NO_EFFORT.test(model) ? {} : { output_config: { effort } }),
     };
 
     // Anthropic doesn't have a native JSON mode, but we can nudge it
@@ -221,10 +237,7 @@ async function callAnthropic({
       return { ok: false, status: res.status, detail };
     }
 
-    const json = await res.json();
-    // Anthropic response: { content: [{ type: 'text', text: '...' }] }
-    const text = json?.content?.[0]?.text;
-    return { ok: true, content: typeof text === 'string' ? text : null };
+    return readAnthropicReply(await res.json(), { jsonMode });
   } catch (err) {
     return { ok: false, error: err };
   } finally {
@@ -449,21 +462,9 @@ function runProvider(name, { messages, temperature, jsonMode, timeoutMs, localMo
     if (!process.env.ANTHROPIC_API_KEY) return null;
     return callAnthropic({
       apiKey: process.env.ANTHROPIC_API_KEY,
-      model: process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL,
-      messages,
-      temperature,
-      jsonMode,
-      timeoutMs,
-    });
-  }
-  if (name === 'openai') {
-    if (!process.env.OPENAI_API_KEY) return null;
-    return callEndpoint({
-      endpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey: process.env.OPENAI_API_KEY,
       model: modelForJob(job),
       messages,
-      temperature,
+      effort: THOROUGH_JOBS.has(job) ? 'medium' : 'low',
       jsonMode,
       timeoutMs,
     });
@@ -472,17 +473,15 @@ function runProvider(name, { messages, temperature, jsonMode, timeoutMs, localMo
 }
 
 // Provider priority.
-//   default        local → anthropic → openai   (free/private first; cheap bulk
-//                                                 work like article ranking)
-//   preferQuality  anthropic → openai → local   (best reasoning first; used for
-//                                                 the interactive terminal AI —
-//                                                 chat, briefs, command parse —
-//                                                 where a weak local model reads
-//                                                 as "dumb". Falls back to local
-//                                                 so nothing breaks if no cloud
-//                                                 key is set.)
-const DEFAULT_ORDER = ['local', 'anthropic', 'openai'];
-const QUALITY_ORDER = ['anthropic', 'openai', 'local'];
+//   default        local → anthropic   (free/private first; cheap bulk work
+//                                       like article ranking)
+//   preferQuality  anthropic → local   (best reasoning first; used for the
+//                                       interactive terminal AI — chat, briefs,
+//                                       command parse — where a weak local model
+//                                       reads as "dumb". Falls back to local so
+//                                       nothing breaks if no cloud key is set.)
+const DEFAULT_ORDER = ['local', 'anthropic'];
+const QUALITY_ORDER = ['anthropic', 'local'];
 
 // The jobs that must never quietly run on the small local model.
 //
@@ -506,30 +505,21 @@ const COMPLIANCE_JOBS = new Set(['screen', 'claims']);
 
 // Whether llmChat has any provider to try at all. Callers that want to
 // skip a doomed round trip must ask THIS, not re-derive the env-var
-// list themselves: two services checked only LOCAL_LLM_URL/OPENAI and
+// list themselves: two services once checked their own list and
 // silently disabled ranking and the daily brief in the exact deploy
 // configuration where Anthropic was the one working provider.
 export function llmConfigured() {
-  return !!(
-    process.env.LOCAL_LLM_URL ||
-    process.env.ANTHROPIC_API_KEY ||
-    process.env.OPENAI_API_KEY
-  );
+  return !!(process.env.LOCAL_LLM_URL || process.env.ANTHROPIC_API_KEY);
 }
 
 // Best guess at which model tag a default-order llmChat call will be
 // served by, for persistence rows. A fallback mid-call can still make
 // this wrong; it is a label, not a receipt.
-export function likelyModelTag() {
+export function likelyModelTag(job) {
   if (process.env.LOCAL_LLM_URL) {
     return process.env.LOCAL_LLM_MODEL || DEFAULT_LOCAL_MODEL;
   }
-  if (process.env.ANTHROPIC_API_KEY) {
-    return process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
-  }
-  if (process.env.OPENAI_API_KEY) {
-    return process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
-  }
+  if (process.env.ANTHROPIC_API_KEY) return modelForJob(job);
   return 'none';
 }
 
@@ -615,15 +605,14 @@ export async function llmChatTools({
 // the tunnel was healthy and real requests (25s budget) were succeeding.
 // A health check that is stricter than the code path it reports on
 // manufactures outages, so the local probe gets room for a cold load.
-// Cloud providers keep the short budget: they have no cold start, and a
-// genuinely dead key should fail fast rather than stall the page.
+// Claude has no cold start, but it does think before it answers. A dead key
+// is refused at once whatever the budget, so the room costs nothing.
 const LOCAL_PROBE_TIMEOUT_MS = 20_000;
 
-export async function probeProviders({ timeoutMs = 6000, localTimeoutMs = LOCAL_PROBE_TIMEOUT_MS } = {}) {
+export async function probeProviders({ timeoutMs = 15_000, localTimeoutMs = LOCAL_PROBE_TIMEOUT_MS } = {}) {
   const status = {
     local: { configured: !!process.env.LOCAL_LLM_URL, ok: false, latencyMs: null, error: null, model: null },
     anthropic: { configured: !!process.env.ANTHROPIC_API_KEY, ok: false, latencyMs: null, error: null, model: null },
-    openai: { configured: !!process.env.OPENAI_API_KEY, ok: false, latencyMs: null, error: null, model: null },
     active: null,
   };
 
@@ -659,13 +648,12 @@ export async function probeProviders({ timeoutMs = 6000, localTimeoutMs = LOCAL_
     const t = Date.now();
     const r = await callAnthropic({
       apiKey: process.env.ANTHROPIC_API_KEY,
-      model: process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL,
+      model: modelForJob(),
       messages: ping,
-      temperature: 0,
       timeoutMs,
     });
     status.anthropic.latencyMs = Date.now() - t;
-    status.anthropic.model = process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL;
+    status.anthropic.model = modelForJob();
     if (r.ok) {
       status.anthropic.ok = true;
     } else {
@@ -675,28 +663,7 @@ export async function probeProviders({ timeoutMs = 6000, localTimeoutMs = LOCAL_
     }
   }
 
-  if (status.openai.configured) {
-    const t = Date.now();
-    const r = await callEndpoint({
-      endpoint: 'https://api.openai.com/v1/chat/completions',
-      apiKey: process.env.OPENAI_API_KEY,
-      model: process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
-      messages: ping,
-      temperature: 0,
-      timeoutMs,
-    });
-    status.openai.latencyMs = Date.now() - t;
-    status.openai.model = process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
-    if (r.ok) {
-      status.openai.ok = true;
-    } else {
-      status.openai.error = r.status
-        ? `HTTP ${r.status}${r.detail ? ' — ' + r.detail : ''}`
-        : r.error?.message || 'unreachable';
-    }
-  }
-
-  status.active = status.local.ok ? 'local' : status.anthropic.ok ? 'anthropic' : status.openai.ok ? 'openai' : null;
+  status.active = status.local.ok ? 'local' : status.anthropic.ok ? 'anthropic' : null;
   return status;
 }
 

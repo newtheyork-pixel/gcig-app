@@ -7,7 +7,7 @@ import { TOOL_SPECS, runChatTool } from '../ai/chatTools.js';
 import { getClubSystemPrompt } from '../ai/clubBrief.js';
 
 // The Griffin Fund AI Assistant — conversational endpoint backed by the
-// club's own local Ollama model (with OpenAI fallback). Open to every
+// club's own local Ollama model (with Claude fallback). Open to every
 // authenticated member.
 //
 // Conversations are server-owned: each turn the client sends only a
@@ -581,18 +581,18 @@ router.post('/', chatLimiter, async (req, res) => {
     return res.status(503).json({
       error:
         'The assistant did not answer in time. The local model is slow under load — '
-        + 'try again, and if it keeps happening check the tunnel and the OpenAI fallback.',
+        + 'try again, and if it keeps happening check the tunnel and the Claude key.',
       sessionId: session.id,
     });
   }
 
   // Persist the assistant turn. Provider identification is best-effort —
   // llmChat currently returns just the content string, so we tag based on
-  // which env is configured (local preferred, fallback to openai).
+  // which env is configured (local preferred, fallback to Claude).
   const providerTag = process.env.LOCAL_LLM_URL
     ? 'local?'
-    : process.env.OPENAI_API_KEY
-      ? 'openai'
+    : process.env.ANTHROPIC_API_KEY
+      ? 'claude'
       : 'unknown';
   await prisma.aiChatMessage.create({
     data: {

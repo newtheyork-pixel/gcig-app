@@ -1,5 +1,5 @@
 // Ranks newsapi articles by investment materiality. Uses the shared llm
-// client, which tries local Ollama first and falls back to OpenAI.
+// client, which tries local Ollama first and falls back to Claude.
 //
 // Rankings are persisted per URL in the ArticleRanking table so we never
 // pay to re-classify the same article twice. On every call we:
@@ -181,7 +181,7 @@ export async function rankArticles(articles, { ticker } = {}) {
 
   // Fire-and-forget save. We don't await because the response is already
   // assembled; the write happens while the client gets its data.
-  persistRankings(toPersist, likelyModelTag(), ticker).catch(() => {});
+  persistRankings(toPersist, likelyModelTag('rank'), ticker).catch(() => {});
 
   return applyAndSort(articles, persisted);
 }

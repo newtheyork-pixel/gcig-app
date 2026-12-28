@@ -1,5 +1,5 @@
 // LLM-powered summaries of news content. Uses the shared llm client, which
-// tries local Ollama first and falls back to OpenAI so these keep working
+// tries local Ollama first and falls back to Claude so these keep working
 // when the home-machine tunnel goes down.
 //
 // Entry points:
