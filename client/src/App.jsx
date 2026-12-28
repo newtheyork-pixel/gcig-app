@@ -96,6 +96,8 @@ export default function App() {
         <Route path="/audit" element={<Admin />} />
         <Route path="/portfolio" element={<Portfolio />} />
         <Route path="/votes" element={<Votes />} />
+        {/* One vote, shareable: /votes/GDDY or /votes/32 */}
+        <Route path="/votes/:ref" element={<Votes />} />
         <Route path="/industries" element={<Industries />} />
         <Route path="/draft" element={<Draft />} />
         <Route path="/draft/:id" element={<Draft />} />
