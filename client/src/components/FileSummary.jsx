@@ -138,7 +138,7 @@ export default function FileSummary({ fileRef, filename, compact = false }) {
           </ReactMarkdown>
         </div>
         <div className="mt-2 text-[10px] text-navy-400">
-          {summary.model === 'local' ? 'House model' : 'OpenAI fallback'} ·{' '}
+          {summary.model === 'local' ? 'House model' : 'Cloud model'} ·{' '}
           {updated}
         </div>
       </div>

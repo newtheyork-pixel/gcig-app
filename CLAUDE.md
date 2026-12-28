@@ -25,7 +25,7 @@ positions in via a Google Sheet).
 - Client: https://thegriffinfund.org (also gcig-client.onrender.com)
 - API: https://gcig-api.onrender.com
 - Local LLM: https://llm.thegriffinfund.org (Cloudflare tunnel → Ollama
-  `qwen2.5:14b-instruct-q4_K_M`), with Claude/OpenAI fallback.
+  `qwen2.5:14b-instruct-q4_K_M`), with Claude fallback.
   The GPU is the **Windows box** — THOMAS_HOME_PC, RTX 4060 Ti, reachable
   over Tailscale at `ssh thoma@100.82.48.3`. Not the mac; that is where
   this used to live. The chain is: cloudflared (tunnel `gcig-llm`, config
@@ -816,7 +816,7 @@ file, not `/field-visit.webp`.
   visible in the terminal rather than eighteen months later.
   **Any service skipping LLM work must gate on `llmConfigured()` from
   llm.js, never its own env-var list**: two services checked only
-  LOCAL_LLM_URL/OPENAI_API_KEY and silently disabled article ranking and
+  their own list of keys and silently disabled article ranking and
   Day in Review in the exact deploy where Anthropic was the working
   provider.
 - `server/src/services/breakingClassifier.js` — scores each headline 0–10
@@ -1773,11 +1773,12 @@ path that can fail should carry a counter on both ends of itself.
   empty result looks like. Any path where the model's silence is a
   meaningful output should name its own weights, and a suspiciously fast
   empty run is worth timing before it is believed.
-- **`OPENAI_API_KEY` on Render is invalid (Jul '26, open)**:
-  `/api/system/llm-status` returns `HTTP 401 — Incorrect API key`. Every
-  `preferQuality` call therefore burns a round trip before falling
-  through to local. Harmless but wasteful; either replace the key or
-  unset it.
+- **OpenAI removed, Claude is the only cloud provider (Dec '26)**:
+  `ANTHROPIC_API_KEY` on Render turns it on. It runs
+  `claude-sonnet-5-5` for every job (Thomas's pick);
+  `ANTHROPIC_MODEL_<JOB>` moves one job. Two traps in the reply: the
+  first content block is usually the model's thinking, so never read
+  `content[0].text`, and sending `temperature` is a 400.
 
 - **Document preview 400'd everywhere (Jul '26)**: every in-app preview
   failed with `Preview URL fetch failed (400) … "API not found"`. Root

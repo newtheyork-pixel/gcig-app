@@ -420,10 +420,10 @@ export async function summarizeFile(itemId, { force = false } = {}) {
     temperature: 0.3,
   });
   if (!summary) {
-    throw new Error('LLM returned no content — check local Ollama / OpenAI fallback.');
+    throw new Error('LLM returned no content — check the local model and the Claude key.');
   }
 
-  const modelTag = process.env.LOCAL_LLM_URL ? 'local' : 'openai';
+  const modelTag = process.env.LOCAL_LLM_URL ? 'local' : 'claude';
 
   return prisma.fileSummary.upsert({
     where: { fileRef },

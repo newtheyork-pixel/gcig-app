@@ -233,7 +233,7 @@ export async function regenerate({ force = false } = {}) {
     if (cached) return { ...cached, cached: true };
   }
   // Any configured provider will do — generateDayInReview goes through
-  // llmChat, which falls back local → Anthropic → OpenAI. Gating on the
+  // llmChat, which falls back local → Anthropic. Gating on the
   // tunnel alone killed the daily brief in the exact deploy where the
   // cloud key was the working provider.
   if (!llmConfigured()) {
