@@ -123,8 +123,9 @@ export async function captureDailySnapshot({
   // Skip the memory cache so the close is read fresh.
   const data = await getPortfolio({ forceFresh: true });
   if (!(data?.totals?.totalValue > 0)) return { skipped: 'zero-total', date: iso };
-  // A position with no price counts as zero, so the total would be the
-  // book minus that position. Never save that as a close.
+  // A position with no price is not at its close. The sheet read counts
+  // it as zero and the database read carries it at cost; either way the
+  // total is not what the book was worth. Never save that as a close.
   if ((data.totals.unpricedCount ?? 0) > 0) return { skipped: 'unpriced', date: iso };
 
   const values = {
