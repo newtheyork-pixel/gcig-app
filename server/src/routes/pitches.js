@@ -6,6 +6,7 @@ import { assertSafeHttpUrl } from '../services/validateUrl.js';
 import { getSheetPortfolio } from '../services/sheetPortfolio.js';
 import { mentionsSegLabel } from '../services/segLabel.js';
 import { mayAttach } from '../services/researchVisibility.js';
+import { loadExitPitchIds } from '../services/exitPitches.js';
 
 const canEditPitches = requireRole('PortfolioManager');
 
@@ -143,8 +144,14 @@ router.get('/outcomes/all', async (_req, res) => {
         .filter(Boolean);
     }
 
+    // A pitch to sell did not put the stock in the book, so it carries
+    // none of the position's return.
+    const exitIds = await loadExitPitchIds(prisma, pitches);
     const pitchResults = pitches.map((p) => {
-      const o = outcomeFor(p.ticker, p.date);
+      const isExit = exitIds.has(p.id);
+      const o = isExit
+        ? { ticker: (p.ticker || '').toUpperCase(), holding: null, buyPrice: null, currentPrice: null, percent: null }
+        : outcomeFor(p.ticker, p.date);
       const presenters =
         p.presenters.length > 0
           ? p.presenters.map((pp) => ({ id: pp.user.id, name: pp.user.name }))
@@ -156,6 +163,7 @@ router.get('/outcomes/all', async (_req, res) => {
         date: p.date,
         presenters,
         industry: p.industryId,
+        isExit,
         isPosition: !!o.holding,
         votedOutcome: p.votedOutcome,
         buyPrice: o.buyPrice,
@@ -375,13 +383,17 @@ router.get('/outcomes/mine', async (req, res) => {
       return { ticker: t, holding: h, buyPrice, currentPrice, percent };
     }
 
+    const exitIds = await loadExitPitchIds(prisma, myPitches);
     const pitchRows = myPitches.map((p) => {
-      const o = outcomeFor(p.ticker, p.date);
+      const isExit = exitIds.has(p.id);
+      const o = isExit
+        ? { ticker: (p.ticker || '').toUpperCase(), holding: null, buyPrice: null, currentPrice: null, percent: null }
+        : outcomeFor(p.ticker, p.date);
       // Effective outcome layered on top of raw votedOutcome so
       // "voted yes but trader hasn't executed" reads as Approved
       // rather than Pending. Priority: explicit votedOutcome →
       // closed VotingSession → held inference.
-      let effectiveOutcome = p.votedOutcome || null;
+      let effectiveOutcome = isExit ? 'Exit' : p.votedOutcome || null;
       let outcomeInferred = false;
       if (!effectiveOutcome) {
         const voteCall = voteCallByTicker.get(o.ticker);

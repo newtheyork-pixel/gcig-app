@@ -17,6 +17,7 @@ import { computeParticipation } from '../services/participation.js';
 import { isActive, statusLabel } from '../services/memberStatus.js';
 import { getSheetPortfolio } from '../services/sheetPortfolio.js';
 import { mentionsSegLabel } from '../services/segLabel.js';
+import { loadExitPitchIds } from '../services/exitPitches.js';
 
 const router = Router();
 
@@ -354,11 +355,12 @@ router.get('/:id/profile', async (req, res) => {
     }
   }
 
+  const exitIds = await loadExitPitchIds(prisma, rawPitches);
   const now = new Date();
   const pitches = rawPitches.map((p) => {
     const ticker = String(p.ticker || '').toUpperCase();
     const pitchDate = new Date(p.date);
-    let effectiveOutcome = p.votedOutcome || null;
+    let effectiveOutcome = exitIds.has(p.id) ? 'Exit' : p.votedOutcome || null;
     let outcomeInferred = false;
     if (!effectiveOutcome) {
       const voteCall = voteOutcomeByTicker.get(ticker);
