@@ -316,7 +316,8 @@ function PitchRow({ item: p }) {
           : outcome === 'Scheduled'
             ? 'bg-gold-100/40 text-navy border-gold-200'
             : 'bg-navy-50 text-navy-500 border-navy-100';
-  const label = outcome === 'Approved' ? 'Voted Yes' : outcome;
+  const label =
+    outcome === 'Approved' ? 'Voted Yes' : outcome === 'Exit' ? 'Sell pitch' : outcome;
   const tooltip =
     outcome === 'Approved'
       ? 'The fund voted yes — awaiting execution by the trading team.'

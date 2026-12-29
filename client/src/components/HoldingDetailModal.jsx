@@ -475,7 +475,7 @@ export default function HoldingDetailModal({ holding, onClose, onChanged }) {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs font-bold uppercase tracking-wider text-gold-800">
-                            Pitch
+                            {p.isExit ? 'Sell pitch' : 'Pitch'}
                           </span>
                           {p.industry && (
                             <span className="rounded-full bg-gold-100 px-2 py-0.5 text-[10px] font-semibold text-gold-800">

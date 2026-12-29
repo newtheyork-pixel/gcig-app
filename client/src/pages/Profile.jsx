@@ -296,6 +296,8 @@ export default function Profile() {
                                 {up ? '+' : ''}
                                 {r.percent.toFixed(2)}%
                               </span>
+                            ) : eff === 'Exit' ? (
+                              <span className="text-xs text-navy-400">Sell pitch</span>
                             ) : r.isPosition ? (
                               <span className="text-xs text-navy-400">Held</span>
                             ) : (

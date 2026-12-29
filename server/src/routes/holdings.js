@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import YahooFinance from 'yahoo-finance2';
 import { feedFailure, finnhubRefusal } from '../services/feedFailure.js';
+import { loadExitPitchIds } from '../services/exitPitches.js';
 // yahoo-finance2 v2.14 ships the class as the default export; instantiate once.
 // Only `quote` / `autoc` are exposed — profile/sector data is fetched via a
 // direct HTTP call to Yahoo's quoteSummary endpoint below.
@@ -707,6 +708,8 @@ router.get('/coverage/:ticker', async (req, res) => {
       }).catch(() => []),
     ]);
 
+    const exitIds = await loadExitPitchIds(prisma, pitches);
+
     // The decision is COMPUTED, never stored, so it has to be recomputed
     // here from the same function the votes page uses. Reimplementing
     // the weighting would be how the club block and the vote page start
@@ -770,6 +773,7 @@ router.get('/coverage/:ticker', async (req, res) => {
       pitches: pitches.map((p) => ({
         id: p.id,
         date: p.date,
+        isExit: exitIds.has(p.id),
         slideshowUrl: p.slideshowUrl,
         location: p.location,
         industry: p.industry,

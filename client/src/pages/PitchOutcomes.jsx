@@ -327,9 +327,9 @@ export default function PitchOutcomes() {
         <div className="mt-6">
           <Card title="Coverage not tied to current holdings">
             <div className="mb-3 text-xs text-navy-400">
-              No decision recorded yet — either the pitch hasn't been voted
-              on, the ticker on the pitch doesn't match a current holding,
-              or we sold the position.
+              No buy to credit. Either the pitch hasn't been voted on, the
+              ticker on the pitch doesn't match a current holding, we sold
+              the position, or it was a pitch to sell.
             </div>
             {/* Mobile */}
             <ul className="space-y-2 md:hidden">
@@ -362,7 +362,7 @@ export default function PitchOutcomes() {
                           Voted Buy
                         </span>
                       ) : (
-                        <span className="text-[10px] text-navy-400">—</span>
+                        <span className="text-[10px] text-navy-400">{r.isExit ? 'Sell pitch' : '—'}</span>
                       )}
                     </div>
                   </div>
@@ -418,7 +418,7 @@ export default function PitchOutcomes() {
                             Voted Buy
                           </span>
                         ) : (
-                          <span className="text-[10px] text-navy-400">—</span>
+                          <span className="text-[10px] text-navy-400">{r.isExit ? 'Sell pitch' : '—'}</span>
                         )}
                       </td>
                     </tr>
