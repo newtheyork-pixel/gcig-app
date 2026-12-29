@@ -5,6 +5,7 @@
 	objectVersion = 56;
 	objects = {
 		04A7814E4EEC70DE7D6C41B1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8D562B3E40B6C9EC53F38F07 /* Assets.xcassets */; };
+		7E80ECB52890434CF074B07A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 44CEF992C8E65B612D921E81 /* PrivacyInfo.xcprivacy */; };
 		CE0008100A8A00D02B381BE4 /* AlertsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0DCF055A821030BA821FB52 /* AlertsScreen.swift */; };
 		4C979CD747DED8E0C93AC161 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5D472479FCE6713AC3BFA26 /* App.swift */; };
 		BB5EC9D9175A9F639CAA32EE /* BookScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 232DD6063ACDCD8A966164F0 /* BookScreen.swift */; };
@@ -53,6 +54,7 @@
 		48B960E233838C0336385645 /* WatchScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WatchScreen.swift"; sourceTree = "<group>"; };
 		1D38637870287646A60BB987 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		8D562B3E40B6C9EC53F38F07 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		44CEF992C8E65B612D921E81 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		F5BF48AA40CAD7891EB709FC /* GriffinFund.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GriffinFund.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4F6F5CC3FCCF73F75AE9CCF4 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		5928955287B8089ED2177128 = {isa = PBXGroup; children = (
@@ -88,6 +90,7 @@
 				48B960E233838C0336385645 /* WatchScreen.swift */,
 				1D38637870287646A60BB987 /* Info.plist */,
 				8D562B3E40B6C9EC53F38F07 /* Assets.xcassets */,
+				44CEF992C8E65B612D921E81 /* PrivacyInfo.xcprivacy */,
 			); path = GriffinFund; sourceTree = "<group>"; };
 		42AEFBAE01D2DFD981F7DA7D /* GriffinFund */ = {isa = PBXNativeTarget; buildConfigurationList = 16B36AFD00302EC1CB39BFDE; buildPhases = (
 				F2AB5FB218DA8B84623F4557,
@@ -100,6 +103,7 @@
 			targets = (42AEFBAE01D2DFD981F7DA7D /* GriffinFund */); };
 		55B558C7EF820E6E00E5993B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
 				04A7814E4EEC70DE7D6C41B1 /* Assets.xcassets in Resources */,
+				7E80ECB52890434CF074B07A /* PrivacyInfo.xcprivacy in Resources */,
 			); runOnlyForDeploymentPostprocessing = 0; };
 		F2AB5FB218DA8B84623F4557 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 				CE0008100A8A00D02B381BE4 /* AlertsScreen.swift in Sources */,

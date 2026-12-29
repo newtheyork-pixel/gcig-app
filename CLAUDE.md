@@ -129,6 +129,18 @@ Rules, each one paid for:
   Rotation is now guarded by the token's own `iat` and by a generation
   counter that orphans every in-flight request the moment somebody signs
   out. **If you touch this file, port from the Mac; do not re-derive.**
+- **A request waits for the token hand-off; it never races it.**
+  `Session.init` gives the keychain token to the `API` actor from an
+  unstructured Task, so the first request of a cold launch used to
+  arrive before the token did and was answered "Signed out" without a
+  byte leaving the phone. `/auth/me` lost that race at every launch, so
+  the identity check RootView calls "asked at launch" had never run at
+  launch, and a screen opened in the same instant showed "Signed out"
+  on a session that was fine. `API.attempt` now awaits `ready()`, which
+  the first `configure` releases. The Mac has no such gap because it
+  reads the token store on every request; the phone's actor holds a
+  copy, so it waits for it. Twelve of twelve cold starts failed before
+  (Dec '26) and none after.
 - **Only a 401 carrying `code: "AUTH"` ends a session**, and only if the
   session generation still matches. A 429 or a 502 from a waking dyno
   keeps the login. Reads retry on 3/6/12s, sized to outlast a cold start;
@@ -172,6 +184,20 @@ Rules, each one paid for:
   byte-identical file; `.github/workflows/ios.yml` enforces that. Version
   and build number live in `ios/VERSION` and `ios/BUILD_NUMBER`, written
   by `ios/release.sh` from `git rev-list --count HEAD`.
+- **`PrivacyInfo.xcprivacy` is part of the app, and three things must
+  agree with it.** App Store Connect does not accept an upload that
+  uses a required-reason API without saying why. The app uses two:
+  UserDefaults (reason `CA92.1`) and file dates in `Cache.swift`
+  (`C617.1`). Add a third such API and the file needs a third entry.
+  Its collected-data list (email address, user id, other user content,
+  all linked, none for tracking) must match the privacy answers given
+  in App Store Connect and the privacy policy. Search text is not on
+  the list because the server does not store it. The manifest is a
+  resource, so the generator's source glob never sees it;
+  `generate_project.py` names it by hand and refuses to run without it.
+- **The generated project does not define `DEBUG`.** `#if DEBUG` compiles
+  out in the Debug configuration too. A local build that needs it passes
+  `SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG` to xcodebuild.
 - **`SWIFT_VERSION` is 5.0**, so the actor and `@Sendable` annotations in
   `Core.swift` are NOT compiler-checked. The Mac is on tools 6.0. Moving
   iOS to Swift 6 is the precondition for a shared GriffinKit package and
